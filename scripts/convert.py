@@ -32,7 +32,15 @@ def clean(v):
 
 
 def main():
-    files = sorted(glob.glob(os.path.join(ROOT, "veri", "*.xlsx")), key=os.path.getmtime)
+    def uploaded_at(p):  # GitHub'da dosya tarihi yok sayılır; son commit zamanını kullan
+        import subprocess
+        try:
+            t = subprocess.run(["git", "log", "-1", "--format=%ct", "--", p], cwd=ROOT,
+                               capture_output=True, text=True).stdout.strip()
+            return int(t) if t else os.path.getmtime(p)
+        except Exception:
+            return os.path.getmtime(p)
+    files = sorted(glob.glob(os.path.join(ROOT, "veri", "*.xlsx")), key=uploaded_at)
     if not files:
         sys.exit("veri/ klasöründe .xlsx yok")
     src = files[-1]

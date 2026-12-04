@@ -30,7 +30,7 @@ Yaklaşık **2–5 dakika** içinde veri yayınlanır. Telefonlarda uygulama aç
 |---|---|
 | `veri/*.xlsx` | Akınsoft'tan alınan liste (siz yüklersiniz) |
 | `scripts/convert.py` | Excel'i `data.json`'a çevirir; barkod, konum, kalan miktar, stok kodu, fiyat ve ürün adı sütunlarını kendisi bulur |
-| `web/` | Uygulamanın kendisi (APK.nın içine girer) |
+| `web/` | Uygulamanın kendisi (APK'nın içine girer) |
 | `.github/workflows/yayinla.yml` | Her Excel yüklemesinde veriyi `web/data.json` olarak kaydeder |
 | `.github/workflows/apk.yml` | `web/` değişince yeni APK üretip Releases'e koyar |
 
