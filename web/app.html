@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<script>window.APP_VERSION = 7; /* web/version.json ve index.html ile aynı tutun */</script>
+<script>window.APP_VERSION = 9; /* web/version.json ve index.html ile aynı tutun */</script>
 <title>Barkod Okuyucu</title>
 <link rel="icon" href="icon-192.png">
 <style>
@@ -77,6 +77,12 @@
   </div>
 </main>
 
+<dialog id="updDlg">
+  <h3 style="margin-top:0">🔔 Yeni sürüm var</h3>
+  <p id="updTxt"></p>
+  <div class="row"><button id="updGo">⬇️ Güncelle</button><button class="sec" onclick="$('#updDlg').close()">Sonra</button></div>
+</dialog>
+
 <dialog id="repDlg">
   <h3 style="margin-top:0">⚠️ Hatalı stok bildir</h3>
   <div id="repInfo"></div>
@@ -108,6 +114,9 @@
   <input type="file" id="file" accept=".xlsx,.csv,.txt"></details>
   <div id="map"></div>
   <label><input type="checkbox" id="speak" style="width:auto"> Sonucu sesli söyle</label>
+  <label>Ses<select id="voiceSel" style="width:100%"></select></label>
+  <label>Konuşma hızı: <b id="rateVal"></b><input id="rateSel" type="range" min="0.6" max="1.2" step="0.05" style="padding:0"></label>
+  <button class="sec" id="voiceTest" style="width:100%;margin-top:6px">🔊 Sesi dene</button>
   <div class="row">
     <button id="syncBtn" class="sec">🔄 Güncelle</button>
     <button id="closeBtn">Kapat</button>
@@ -263,20 +272,37 @@ $('#file').onchange = async e=>{
   }catch(err){ alert('Dosya okunamadı: '+err.message+'\n(.xls ise Excel\'de .xlsx olarak kaydedin)'); }
 };
 // Uygulamanın yeni sürümü var mı? Varsa indir, sakla, yeniden başlat.
-async function updateApp(silent){
-  if(!window.Capacitor?.isNativePlatform?.()) return false; // tarayıcıda gerek yok
+// ---- Uygulama güncellemesi ----
+// Açılışta GitHub'daki version.json'a bakar; yeni sürüm varsa kullanıcıya sorar.
+async function checkUpdate(){
+  if(!window.Capacitor?.isNativePlatform?.()) return null; // tarayıcıda gerek yok
   try{
     const v=await (await fetch(RAW+'version.json?t='+Date.now(),{cache:'no-store'})).json();
-    if(!(v.v>window.APP_VERSION)) return false;
+    return v.v>window.APP_VERSION ? v : null;
+  }catch{ return null; }
+}
+async function applyUpdate(v){
+  const b=$('#updGo'); if(b){ b.disabled=true; b.textContent='İndiriliyor…'; }
+  try{
     const html=await (await fetch(RAW+'app.html?t='+Date.now(),{cache:'no-store'})).text();
-    if(!html.includes('APP_VERSION') || html.length<5000) return false;
+    if(!html.includes('APP_VERSION') || html.length<5000) throw 0;
     localStorage.setItem('app_html',html); localStorage.setItem('app_ver',v.v); localStorage.setItem('app_tries','0');
-    if(!silent) alert('Uygulama güncellendi (sürüm '+v.v+'). Yeniden başlatılıyor.');
-    location.href='index.html'; return true;
-  }catch{ return false; }
+    location.href='index.html';
+  }catch{
+    if(b){ b.disabled=false; b.textContent='⬇️ Güncelle'; }
+    alert('Güncelleme indirilemedi. İnternet bağlantınızı kontrol edip tekrar deneyin.');
+  }
+}
+let updAsked=false;
+function askUpdate(v){
+  if(updAsked) return; updAsked=true;
+  $('#updTxt').textContent='Sürüm '+v.v+' hazır (sizdeki: '+window.APP_VERSION+').'+(v.not?' '+v.not:'');
+  $('#updGo').onclick=()=>applyUpdate(v);
+  $('#updDlg').showModal();
 }
 async function sync(silent){
-  if(await updateApp(silent)) return;
+  const nv=await checkUpdate();
+  if(nv){ if(silent) askUpdate(nv); else { await applyUpdate(nv); return; } }
   try{
     const r=await fetch(DATA_URL+'?t='+Date.now(),{cache:'no-store'}); if(!r.ok) throw 0;
     const d=await r.json();
@@ -414,7 +440,7 @@ function lookup(raw){
       ${c.price?`<div class="lbl" style="margin-top:12px">Satış Fiyatı</div><div class="price">${money(r[c.price])}</div>`:''}
       <button class="warnBtn" onclick="openReport(${i})">⚠️ Hatalı stok bildir</button></div>`).join('');
     LAST_HITS=hits;
-    beep(880); say(hits.map(r=>`${spokenLoc(r[c.location])}. ${r[c.qty]||0} adet`).join('. '));
+    beep(880); say(hits.map(r=>`${spokenLoc(r[c.location])}. Stok, ${r[c.qty]||0} adet.`).join(' '));
   }
   addHistory(code, hits);
   if(stream){ // kamera açıkken sonucu tam ekran göster, taramayı duraklat
@@ -432,18 +458,48 @@ function fitText(){
 function nextScan(){ $('#pop').style.display='none'; paused=false; }
 function beep(f){ try{const a=new AudioContext(),o=a.createOscillator();o.frequency.value=f;o.connect(a.destination);o.start();o.stop(a.currentTime+.12);}catch{} }
 // "2.RAF-1-C" -> "2. raf, 1, C"  (okunaklı olsun diye)
+// Konumu tane tane okunacak hale getir:
+//  "2.RAF-3-E"      -> "Raf 2, 3, e"
+//  "DEMİR RAF-7-B"  -> "Demir raf, 7, be"
+//  "KOLİ RAFI-1-D"  -> "Koli rafı, 1, de"
+const HARF={A:'a',B:'be',C:'ce',Ç:'çe',D:'de',E:'e',F:'fe',G:'ge',Ğ:'yumuşak ge',H:'he',I:'ı',İ:'i',J:'je',K:'ke',L:'le',M:'me',N:'ne',O:'o',Ö:'ö',P:'pe',R:'re',S:'se',Ş:'şe',T:'te',U:'u',Ü:'ü',V:'ve',Y:'ye',Z:'ze',W:'çift ve',X:'iks',Q:'ku'};
 function spokenLoc(s){
   s=norm(s); if(!s) return 'Konum yok';
-  return s.replace(/\./g,'. ').replace(/-/g,', ').replace(/\s+/g,' ').toLocaleLowerCase('tr')
-          .replace(/(^|[ ,])([a-zçğıöşü])(?=$|[ ,])/g,(m,a,b)=>a+b.toLocaleUpperCase('tr'));
+  const parts=s.split(/\s*-\s*/).filter(Boolean).map(p=>{
+    p=p.replace(/^(\d+)\s*\.\s*(RAF\w*)$/i,'$2 $1');            // "2.RAF" -> "RAF 2"
+    if(/^[A-ZÇĞİÖŞÜ]$/i.test(p)) return HARF[p.toLocaleUpperCase('tr')]||p; // tek harf
+    return p.toLocaleLowerCase('tr');
+  });
+  const t=parts.join(', ');
+  return t.charAt(0).toLocaleUpperCase('tr')+t.slice(1);
 }
 // APK içinde: Android'in kendi ses motoru (eklenti). Tarayıcıda: speechSynthesis.
 const TTS = NATIVE ? plugin('TextToSpeech') : null;
+let VOICES=[];   // [{i, name}] sadece Türkçe sesler
+function voiceSettings(){ return {rate:+(localStorage.getItem('rate')||0.85), voice:localStorage.getItem('voice')}; }
+async function loadVoices(){
+  try{
+    let list=[];
+    if(TTS?.getSupportedVoices) list=(await TTS.getSupportedVoices()).voices||[];
+    else if(window.speechSynthesis) list=speechSynthesis.getVoices();
+    VOICES=list.map((v,i)=>({i,name:v.name||v.voiceURI||('Ses '+(i+1)),lang:(v.lang||'').toLowerCase()})).filter(v=>v.lang.startsWith('tr'));
+  }catch{ VOICES=[]; }
+  const sel=$('#voiceSel'); if(!sel) return;
+  const cur=voiceSettings().voice;
+  sel.innerHTML='<option value="">Varsayılan Türkçe ses</option>'+VOICES.map((v,n)=>`<option value="${v.i}" ${String(v.i)===cur?'selected':''}>Ses ${n+1} — ${esc(v.name)}</option>`).join('');
+}
 function say(t){
   if(!$('#speak').checked) return;
-  if(TTS){ TTS.stop().catch(()=>{}).finally(()=>TTS.speak({text:t,lang:'tr-TR',rate:1.0}).catch(()=>{})); return; }
+  const {rate,voice}=voiceSettings();
+  if(TTS){
+    const o={text:t,lang:'tr-TR',rate,pitch:1.0,volume:1.0}; if(voice!==null && voice!=='') o.voice=+voice;
+    TTS.stop().catch(()=>{}).finally(()=>TTS.speak(o).catch(()=>{ delete o.voice; TTS.speak(o).catch(()=>{}); }));
+    return;
+  }
   if(!window.speechSynthesis) return;
-  speechSynthesis.cancel(); const u=new SpeechSynthesisUtterance(t); u.lang='tr-TR'; speechSynthesis.speak(u);
+  speechSynthesis.cancel(); const u=new SpeechSynthesisUtterance(t); u.lang='tr-TR'; u.rate=rate;
+  if(voice) { const v=speechSynthesis.getVoices()[+voice]; if(v) u.voice=v; }
+  speechSynthesis.speak(u);
 }
 $('#code').addEventListener('keydown',e=>{ if(e.key==='Enter'){ lookup(e.target.value); e.target.value=''; } });
 
@@ -590,6 +646,12 @@ function drawSpk(){ $('#spkBtn').textContent=$('#speak').checked?'🔊':'🔇'; 
 $('#speak').onchange=e=>{ localStorage.setItem('speak',e.target.checked?'1':'0'); drawSpk(); };
 $('#spkBtn').onclick=()=>{ $('#speak').checked=!$('#speak').checked; $('#speak').onchange({target:$('#speak')}); if($('#speak').checked) say('Ses açık'); };
 drawSpk();
+$('#rateSel').value=voiceSettings().rate; $('#rateVal').textContent=voiceSettings().rate+'x';
+$('#rateSel').oninput=e=>{ localStorage.setItem('rate',e.target.value); $('#rateVal').textContent=e.target.value+'x'; };
+$('#voiceSel').onchange=e=>localStorage.setItem('voice',e.target.value);
+$('#voiceTest').onclick=()=>{ const was=$('#speak').checked; $('#speak').checked=true; say(spokenLoc('2.RAF-3-E')+'. Stok, 14 adet.'); $('#speak').checked=was; };
+$('#setBtn').addEventListener('click',loadVoices);
+if(window.speechSynthesis) speechSynthesis.onvoiceschanged=loadVoices;
 document.addEventListener('click',e=>{ if(!stream && !$('#dlg').open && e.target.tagName!=='BUTTON') $('#code').focus(); });
 
 load(); drawHistory(); drawReports(); sync(true);

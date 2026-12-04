@@ -8,7 +8,7 @@
 <script>
 // Başlatıcı: telefonda indirilmiş daha yeni sürüm varsa onu, yoksa APK içindeki app.html'i açar.
 (function(){
-  var BUNDLED = 7; // app.html içindeki APP_VERSION ile aynı
+  var BUNDLED = 9; // app.html içindeki APP_VERSION ile aynı
   try{
     var h=localStorage.getItem('app_html'), v=+localStorage.getItem('app_ver')||0, t=+localStorage.getItem('app_tries')||0;
     if(t>=2){ // indirilen sürüm 2 kez sorunsuz açılamadı: APK içindekine dön
