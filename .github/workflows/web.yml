@@ -1,0 +1,35 @@
+# iPhone (ve her tarayıcı) için web sürümü: web/ klasörünü gh-pages dalına koyar.
+# Adres: https://blackturkonline.github.io/raf-bulucu/
+# Stok verisi her açılışta GitHub'dan (raw) taze çekilir; bu sayfayı yeniden yayınlamak gerekmez.
+name: Web surumu (iPhone)
+
+on:
+  push:
+    branches: [main]
+    paths: ["web/**", ".github/workflows/web.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: web-pages
+  cancel-in-progress: true
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: gh-pages dalina yayinla
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          mkdir /tmp/site && cp -r web/. /tmp/site/ && touch /tmp/site/.nojekyll
+          cd /tmp/site
+          git init -q -b gh-pages
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "Web surumu ${GITHUB_SHA::7}"
+          git push -qf "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages

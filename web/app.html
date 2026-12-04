@@ -3,9 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<script>window.APP_VERSION = 11; /* web/version.json ve index.html ile aynı tutun */</script>
+<script>window.APP_VERSION = 12; /* web/version.json ve index.html ile aynı tutun */</script>
 <title>Barkod Okuyucu</title>
 <link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Barkod Okuyucu">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#0f172a">
 <style>
   :root{--bg:#0f172a;--card:#1e293b;--tx:#f1f5f9;--mut:#94a3b8;--ok:#22c55e;--bad:#ef4444;--acc:#38bdf8}
   *{box-sizing:border-box}
@@ -276,7 +283,11 @@ $('#file').onchange = async e=>{
 // ---- Uygulama güncellemesi ----
 // Açılışta GitHub'daki version.json'a bakar; yeni sürüm varsa kullanıcıya sorar.
 async function checkUpdate(){
-  if(!window.Capacitor?.isNativePlatform?.()) return null; // tarayıcıda gerek yok
+  if(!window.Capacitor?.isNativePlatform?.()){ // tarayıcıda (iPhone): sayfa eski kaldıysa bir kez yenile
+    try{ const v=await (await fetch(RAW+'version.json?t='+Date.now(),{cache:'no-store'})).json();
+      if(v.v>window.APP_VERSION && !sessionStorage.getItem('rl'+v.v)){ sessionStorage.setItem('rl'+v.v,'1'); location.reload(); } }catch{}
+    return null;
+  }
   try{
     const v=await (await fetch(RAW+'version.json?t='+Date.now(),{cache:'no-store'})).json();
     return v.v>window.APP_VERSION ? v : null;
@@ -359,7 +370,7 @@ function drawHistory(){
       <td>${esc(h.code)}<div class="mut">${h.ok?esc(h.name):'Bulunamadı'}</div></td><td><b>${esc(h.loc)}</b></td><td><b>${esc(h.qty)}</b></td></tr>`).join('');
 }
 function exportHistory(){
-  if(NATIVE){ return shareText('OKUTULANLAR\n'+HIST.map(h=>`${h.t} | ${h.code} | ${h.ok?h.name:'BULUNAMADI'} | ${h.loc} | ${h.qty}`).join('\n'),'Okutulanlar'); }
+  if(NATIVE || (navigator.share && /iPhone|iPad|Android/i.test(navigator.userAgent))){ return shareText('OKUTULANLAR\n'+HIST.map(h=>`${h.t} | ${h.code} | ${h.ok?h.name:'BULUNAMADI'} | ${h.loc} | ${h.qty}`).join('\n'),'Okutulanlar'); }
   const rows=[['Tarih','Barkod','Ürün','Raf','Stok'],...HIST.map(h=>[h.t,h.code,h.ok?h.name:'BULUNAMADI',h.loc,h.qty])];
   const csv='﻿'+rows.map(r=>r.map(x=>`"${String(x).replace(/"/g,'""')}"`).join(';')).join('\r\n');
   const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
@@ -457,7 +468,8 @@ function fitText(){
   });
 }
 function nextScan(){ $('#pop').style.display='none'; paused=false; }
-function beep(f){ try{const a=new AudioContext(),o=a.createOscillator();o.frequency.value=f;o.connect(a.destination);o.start();o.stop(a.currentTime+.12);}catch{} }
+let AC=null;
+function beep(f){ try{ AC=AC||new (window.AudioContext||window.webkitAudioContext)(); if(AC.state==='suspended') AC.resume(); const o=AC.createOscillator(); o.frequency.value=f; o.connect(AC.destination); o.start(); o.stop(AC.currentTime+.12); }catch{} }
 // "2.RAF-1-C" -> "2. raf, 1, C"  (okunaklı olsun diye)
 // Konumu tane tane okunacak hale getir:
 //  "2.RAF-3-E"      -> "Raf 2, 3, e"
@@ -563,10 +575,10 @@ function srAdapterWeb(){ // tarayıcıda deneme için (APK'da Android eklentisi 
   return {
     available:async()=>({available:true}),
     checkPermissions:async()=>({speechRecognition:'granted'}), requestPermissions:async()=>({speechRecognition:'granted'}),
-    start:async o=>{ r=new C(); r.lang=o.language; r.interimResults=true; r.maxAlternatives=o.maxResults; r.continuous=false;
+    err:'', start:async function(o){ this.err=''; const me=this; r=new C(); r.lang=o.language; r.interimResults=true; r.maxAlternatives=o.maxResults; r.continuous=false;
       r.onresult=e=>{ const x=e.results[e.results.length-1]; emit('partialResults',{matches:[...x].map(a=>a.transcript)}); };
       r.onspeechend=()=>emit('listeningState',{status:'stopped'});
-      r.onend=r.onerror=()=>{ on=false; };
+      r.onend=()=>{ on=false; }; r.onerror=e=>{ me.err=e.error||'hata'; on=false; };
       on=true; r.start(); },
     stop:async()=>{ on=false; try{ r&&r.abort(); }catch{} },
     isListening:async()=>({listening:on}),
@@ -574,13 +586,14 @@ function srAdapterWeb(){ // tarayıcıda deneme için (APK'da Android eklentisi 
   };
 }
 const SR = NATIVE ? plugin('SpeechRecognition') : srAdapterWeb();
-let srOn = NATIVE ? localStorage.getItem('listen')!=='0' : localStorage.getItem('listen')==='1';
-let srState='off', srReady=false, srMatches=null, srEndTimer=null, srStartedAt=0, srFails=0, srNextAt=0, srLast='', srLastAt=0;
-const srWant=()=>srOn && srReady && !SPEAKING && !document.hidden;
+let srOn = NATIVE ? localStorage.getItem('listen')!=='0' : false; // tarayıcıda sürekli değil, dokununca dinler
+let srOnce=false, srState='off', srReady=false, srMatches=null, srEndTimer=null, srStartedAt=0, srFails=0, srNextAt=0, srLast='', srLastAt=0;
+const srWant=()=>(srOn||srOnce) && srReady && !SPEAKING && !document.hidden;
 function drawListen(){
   const b=$('#lisBtn'); if(!NATIVE && !SR) return; b.style.display='';
-  b.style.opacity=srOn?'1':'.4';
-  b.style.background=srOn && srState==='listening' ? '#166534' : '';
+  b.style.opacity=(srOn||!NATIVE)?'1':'.4';
+  b.style.background=srState==='listening'||srState==='starting' ? '#166534' : '';
+  if(!NATIVE){ b.title='Dokunun ve parça numarasını söyleyin'; return; }
   b.title=srOn?'Dinliyor: parça numarasını söyleyin (kapatmak için dokunun)':'Sesli komut kapalı';
 }
 async function srInit(silent){
@@ -598,7 +611,7 @@ async function srInit(silent){
 }
 async function srStart(){
   if(!srWant() || srState!=='off') return;
-  srState='starting'; srMatches=null; srStartedAt=Date.now();
+  srState='starting'; srMatches=null; srStartedAt=Date.now(); srOnce=false;
   try{ await SR.start({language:'tr-TR', maxResults:5, partialResults:true, popup:false}); if(srState==='starting') srState='listening'; }
   catch(e){ srState='off'; srFails++; srNextAt=Date.now()+Math.min(10000,srFails*1500); }
   drawListen();
@@ -610,6 +623,7 @@ function srEnded(){ // bir dinleme turu bitti (konuşma sonu, sessizlik ya da ha
   srNextAt=Date.now()+(srFails>2?Math.min(10000,srFails*1500):250);
   drawListen();
   if(m && m.length && !SPEAKING) heard(m);
+  else if(!NATIVE && !srOn){ const er=SR.err; $('#hint').textContent = er==='not-allowed'||er==='service-not-allowed' ? 'Mikrofon izni yok: tarayıcı ayarlarından mikrofona izin verin.' : er && er!=='no-speech' && er!=='aborted' ? 'Ses tanınamadı ('+er+'). Tekrar 🎧 dokunun.' : 'Duyulamadı. Tekrar 🎧 dokunup söyleyin.'; }
 }
 function srPause(){
   if(srState==='off') return;
@@ -634,6 +648,11 @@ setInterval(async()=>{
   else if(srState==='off' && srWant() && Date.now()>=srNextAt) srStart();
 },700);
 $('#lisBtn').onclick=async()=>{
+  if(!NATIVE){ // tarayıcıda (iPhone): her dokunuşta bir kez dinler
+    if(srState!=='off'){ srPause(); return; }
+    if(!await srInit()) return;
+    srOnce=true; srNextAt=0; srFails=0; $('#hint').textContent='🎧 Dinliyor: parça numarasını söyleyin'; srStart(); return;
+  }
   srOn=!srOn; localStorage.setItem('listen',srOn?'1':'0');
   if(srOn){ if(await srInit()){ srFails=0; srNextAt=0; $('#hint').textContent='🎧 Dinliyor: parça numarasını söyleyin (ör. 1931018)'; } else srOn=false; }
   else { srPause(); $('#hint').textContent='Sesli komut kapalı'; }
@@ -793,6 +812,20 @@ $('#voiceTest').onclick=()=>{ const was=$('#speak').checked; $('#speak').checked
 $('#setBtn').addEventListener('click',loadVoices);
 if(window.speechSynthesis) speechSynthesis.onvoiceschanged=loadVoices;
 document.addEventListener('click',e=>{ if(!stream && !$('#dlg').open && e.target.tagName!=='BUTTON') $('#code').focus(); });
+
+// iPhone/tarayıcı: ses ancak ilk dokunuştan sonra çalabiliyor; ilk dokunuşta sesi "aç"
+if(!NATIVE){
+  const unlock=()=>{ try{ AC=AC||new (window.AudioContext||window.webkitAudioContext)(); AC.resume(); }catch{}
+    try{ if(window.speechSynthesis && !SPEAKING){ const u=new SpeechSynthesisUtterance(' '); u.volume=0; u.lang='tr-TR'; speechSynthesis.speak(u); } }catch{}
+    document.removeEventListener('touchend',unlock); document.removeEventListener('click',unlock); };
+  document.addEventListener('touchend',unlock); document.addEventListener('click',unlock);
+}
+// iPhone Safari'de: "Ana Ekrana Ekle" ipucu (bir kez)
+if(!NATIVE && /iPhone|iPad|iPod/i.test(navigator.userAgent) && !navigator.standalone && !localStorage.getItem('a2hs')){
+  const d=document.createElement('div'); d.className='card';
+  d.innerHTML='<b>📲 Uygulama gibi kullanmak için:</b> Safari’de alttaki <b>Paylaş</b> (⬆️) düğmesine, sonra <b>Ana Ekrana Ekle</b>’ye dokunun.<div class="row"><button class="sec" id="a2hsX">Tamam</button></div>';
+  $('main').prepend(d); $('#a2hsX').onclick=()=>{ localStorage.setItem('a2hs','1'); d.remove(); };
+}
 
 load(); drawHistory(); drawReports(); sync(true);
 localStorage.setItem('app_tries','0'); // buraya kadar geldiyse sürüm sağlam açıldı
