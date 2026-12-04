@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Raf Bulucu</title>
+<link rel="icon" href="icon-192.png">
 <style>
   :root{--bg:#0f172a;--card:#1e293b;--tx:#f1f5f9;--mut:#94a3b8;--ok:#22c55e;--bad:#ef4444;--acc:#38bdf8}
   *{box-sizing:border-box}
@@ -20,6 +21,11 @@
   .card{background:var(--card);border-radius:14px;padding:16px;margin-top:14px}
   .big{font-size:44px;font-weight:800;line-height:1.1}
   .lbl{color:var(--mut);font-size:13px;text-transform:uppercase;letter-spacing:.05em}
+  .warnBtn{width:100%;margin-top:14px;background:#f59e0b;color:#1a1200;font-size:18px}
+  .rep td{vertical-align:top}
+  .chips label{display:inline-flex;align-items:center;gap:6px;margin:6px 10px 0 0;font-size:16px}
+  .chips input{width:auto}
+  textarea{width:100%;font-size:16px;padding:10px;border-radius:10px;border:1px solid #334155;background:#0b1222;color:var(--tx)}
   .ok{border-left:6px solid var(--ok)} .bad{border-left:6px solid var(--bad)}
   .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:10px}
   video{width:100%;border-radius:12px;margin-top:10px;display:none}
@@ -39,7 +45,7 @@
 </style>
 </head>
 <body>
-<header><h1>📦 Raf Bulucu</h1><span id="info" class="mut"></span></header>
+<header><h1 style="display:flex;align-items:center;gap:10px"><img src="logo.png" alt="Kaplan Traktör" style="width:40px;height:40px;border-radius:8px">Raf Bulucu</h1><span id="info" class="mut"></span></header>
 <main>
   <input id="code" placeholder="Barkodu okutun veya yazın" autocomplete="off" inputmode="search" autofocus>
   <div class="row">
@@ -55,7 +61,28 @@
     <div class="row"><button class="sec" onclick="exportHistory()">⬇️ Excel'e aktar</button><button class="sec" onclick="clearHistory()">🗑️ Temizle</button></div>
     <table id="hist" style="margin-top:8px"></table>
   </div>
+  <div class="card">
+    <div class="lbl">⚠️ Hatalı stok raporları (<span id="repCount">0</span>)</div>
+    <div class="row"><button onclick="sendReports()">📤 Raporları gönder</button><button class="sec" onclick="clearReports()">🗑️ Temizle</button></div>
+    <table id="repList" class="rep" style="margin-top:8px"></table>
+  </div>
 </main>
+
+<dialog id="repDlg">
+  <h3 style="margin-top:0">⚠️ Hatalı stok bildir</h3>
+  <div id="repInfo"></div>
+  <div class="lbl" style="margin-top:12px">Sorun</div>
+  <div class="chips">
+    <label><input type="radio" name="why" value="Stok adedi yanlış" checked> Adet yanlış</label>
+    <label><input type="radio" name="why" value="Konum yanlış"> Konum yanlış</label>
+    <label><input type="radio" name="why" value="Ürün rafta yok"> Rafta yok</label>
+    <label><input type="radio" name="why" value="Diğer"> Diğer</label>
+  </div>
+  <label>Rafta sayılan adet<input id="repCount2" type="number" inputmode="numeric" min="0" placeholder="Örn. 5"></label>
+  <label>Not (isteğe bağlı)<textarea id="repNote" rows="2" placeholder="Örn. ürün 3.RAF-2-A'da duruyor"></textarea></label>
+  <label>Adınız<input id="repWho" placeholder="Raporu kim yazdı"></label>
+  <div class="row"><button onclick="saveReport()">💾 Kaydet</button><button class="sec" onclick="$('#repDlg').close()">İptal</button></div>
+</dialog>
 
 <!-- Kamera ile okununca açılan tam ekran sonuç -->
 <div id="pop">
@@ -268,11 +295,62 @@ function drawHistory(){
       <td>${esc(h.code)}<div class="mut">${h.ok?esc(h.name):'Bulunamadı'}</div></td><td><b>${esc(h.loc)}</b></td><td><b>${esc(h.qty)}</b></td></tr>`).join('');
 }
 function exportHistory(){
+  if(NATIVE){ return shareText('OKUTULANLAR\n'+HIST.map(h=>`${h.t} | ${h.code} | ${h.ok?h.name:'BULUNAMADI'} | ${h.loc} | ${h.qty}`).join('\n'),'Okutulanlar'); }
   const rows=[['Tarih','Barkod','Ürün','Raf','Adet'],...HIST.map(h=>[h.t,h.code,h.ok?h.name:'BULUNAMADI',h.loc,h.qty])];
   const csv='﻿'+rows.map(r=>r.map(x=>`"${String(x).replace(/"/g,'""')}"`).join(';')).join('\r\n');
   const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
   a.download='okutulanlar-'+new Date().toISOString().slice(0,10)+'.csv'; a.click();
 }
+// ---------- Hatalı stok raporları ----------
+let LAST_HITS=[], REP_ROW=null;
+let REPORTS=[]; try{ REPORTS=JSON.parse(localStorage.getItem('reports'))||[]; }catch{}
+function openReport(i){
+  const c=DB.cols, r=LAST_HITS[i]; if(!r) return; REP_ROW=r;
+  $('#repInfo').innerHTML=`<div class="pno" style="font-size:24px">${esc(r[c.code]||r[c.barcode])}</div>
+    <div>${esc(r[c.name]||'')}</div><div class="mut">Konum: <b>${esc(r[c.location]||'-')}</b> · Sistemde: <b>${esc(r[c.qty]||'0')}</b> adet</div>`;
+  $('#repCount2').value=''; $('#repNote').value=''; $('#repWho').value=localStorage.getItem('who')||'';
+  document.querySelector('input[name=why][value="Stok adedi yanlış"]').checked=true;
+  $('#repDlg').showModal();
+}
+function saveReport(){
+  const c=DB.cols, r=REP_ROW; if(!r) return;
+  const who=$('#repWho').value.trim(); localStorage.setItem('who',who);
+  REPORTS.unshift({t:new Date().toLocaleString('tr-TR'), pno:r[c.code]||r[c.barcode], name:r[c.name]||'', loc:r[c.location]||'',
+    sys:r[c.qty]||'0', counted:$('#repCount2').value.trim(), why:document.querySelector('input[name=why]:checked').value,
+    note:$('#repNote').value.trim(), who});
+  localStorage.setItem('reports',JSON.stringify(REPORTS)); drawReports(); $('#repDlg').close();
+  beep(660); say('Rapor kaydedildi');
+}
+function drawReports(){
+  $('#repCount').textContent=REPORTS.length;
+  $('#repList').innerHTML=REPORTS.map((x,i)=>`<tr><td><b>${esc(x.pno)}</b><div class="mut">${esc(x.name)}</div>
+    <div>${esc(x.why)} · ${esc(x.loc)} · Sistem ${esc(x.sys)}${x.counted!==''?' / Sayılan <b>'+esc(x.counted)+'</b>':''}</div>
+    ${x.note?`<div class="mut">${esc(x.note)}</div>`:''}<div class="mut">${esc(x.t)}${x.who?' · '+esc(x.who):''}</div></td>
+    <td style="width:40px"><button class="sec" style="padding:6px 10px" onclick="delReport(${i})">✕</button></td></tr>`).join('');
+}
+function delReport(i){ REPORTS.splice(i,1); localStorage.setItem('reports',JSON.stringify(REPORTS)); drawReports(); }
+function reportText(){
+  return 'HATALI STOK RAPORU ('+new Date().toLocaleDateString('tr-TR')+')\n\n'+REPORTS.map((x,i)=>
+    `${i+1}) Parça No: ${x.pno}\n   ${x.name}\n   Sorun: ${x.why}\n   Konum: ${x.loc}\n   Sistemde: ${x.sys}`+
+    (x.counted!==''?` | Sayılan: ${x.counted}`:'')+(x.note?`\n   Not: ${x.note}`:'')+`\n   ${x.t}${x.who?' - '+x.who:''}`).join('\n\n');
+}
+function sendReports(){
+  if(!REPORTS.length) return alert('Gönderilecek rapor yok.');
+  shareText(reportText(),'Hatalı stok raporu');
+}
+function clearReports(){ if(confirm('Gönderdiğiniz raporlar silinsin mi?')){ REPORTS=[]; localStorage.removeItem('reports'); drawReports(); } }
+
+// Paylaş: APK'da Android paylaşım menüsü (WhatsApp, e-posta...), tarayıcıda Web Share, yoksa WhatsApp linki
+const NATIVE = !!window.Capacitor?.isNativePlatform?.();
+const SHARE = NATIVE ? window.Capacitor.registerPlugin('Share') : null;
+async function shareText(text,title){
+  try{
+    if(SHARE){ await SHARE.share({title,text,dialogTitle:title}); return; }
+    if(navigator.share){ await navigator.share({title,text}); return; }
+  }catch(e){ if(String(e).match(/cancel|abort/i)) return; }
+  location.href='https://wa.me/?text='+encodeURIComponent(text);
+}
+
 function clearHistory(){ if(confirm('Okutma listesi silinsin mi?')){ HIST=[]; localStorage.removeItem('hist'); drawHistory(); } }
 
 function lookup(raw){
@@ -284,13 +362,15 @@ function lookup(raw){
       ${/^\d{13}$/.test(code)?'<p class="mut">Bu seri/parti barkodu olabilir. Etiketteki <b>parça kodu</b> barkodunu okutun.</p>':''}</div>`;
     beep(220); say('Bulunamadı');
   } else {
-    el.innerHTML=hits.map(r=>`<div class="card ok">
+    el.innerHTML=hits.map((r,i)=>`<div class="card ok">
       <div class="lbl">Parça No</div><div class="pno">${esc(r[c.code]||code)}</div>
       <div style="font-size:18px;margin-top:2px">${esc(r[c.name]||'')}</div>
       <div class="lbl" style="margin-top:12px">Raf / Konum</div>
       <div class="big fit">${esc(norm(r[c.location])||'-')}</div>
       <div class="lbl" style="margin-top:12px">Adet</div><div class="big">${esc(r[c.qty]||'0')}</div>
-      ${c.price?`<div class="lbl" style="margin-top:12px">Satış Fiyatı</div><div class="price">${money(r[c.price])}</div>`:''}</div>`).join('');
+      ${c.price?`<div class="lbl" style="margin-top:12px">Satış Fiyatı</div><div class="price">${money(r[c.price])}</div>`:''}
+      <button class="warnBtn" onclick="openReport(${i})">⚠️ Hatalı stok bildir</button></div>`).join('');
+    LAST_HITS=hits;
     beep(880); say(hits.map(r=>`${spokenLoc(r[c.location])}. ${r[c.qty]||0} adet`).join('. '));
   }
   addHistory(code, hits);
@@ -395,7 +475,7 @@ $('#spkBtn').onclick=()=>{ $('#speak').checked=!$('#speak').checked; $('#speak')
 drawSpk();
 document.addEventListener('click',e=>{ if(!stream && !$('#dlg').open && e.target.tagName!=='BUTTON') $('#code').focus(); });
 
-load(); drawHistory(); sync(true);
+load(); drawHistory(); drawReports(); sync(true);
 // Uygulama her öne geldiğinde yeni veri var mı bak
 document.addEventListener('visibilitychange',()=>{ if(!document.hidden) sync(true); });
 if('serviceWorker' in navigator && location.protocol!=='file:') navigator.serviceWorker.register('sw.js').catch(()=>{});

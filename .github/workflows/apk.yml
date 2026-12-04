@@ -5,7 +5,7 @@ name: APK olustur
 on:
   push:
     branches: [main]
-    paths: ["web/**", "capacitor.config.json", ".github/workflows/apk.yml"]
+    paths: ["web/**", "assets/**", "capacitor.config.json", ".github/workflows/apk.yml"]
   workflow_dispatch:
 
 permissions:
@@ -26,8 +26,11 @@ jobs:
 
       - name: Capacitor kur
         run: |
-          npm install --no-audit --no-fund @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor-community/text-to-speech@6
+          npm install --no-audit --no-fund @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor-community/text-to-speech@6 @capacitor/share@7
           npx cap add android
+
+      - name: Uygulama simgesi (assets/ klasöründeki logo)
+        run: npx --yes @capacitor/assets@3 generate --android --iconBackgroundColor '#222220' --splashBackgroundColor '#222220'
 
       - name: Kamera izni
         run: |
