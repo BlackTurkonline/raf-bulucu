@@ -76,9 +76,8 @@
 
 <script src="zxing.min.js"></script>
 <script>
-// Veri adresi: web'de aynı siteden, APK içinde GitHub Pages'ten
-const PAGES_URL = 'https://blackturkonline.github.io/raf-bulucu/';
-const DATA_URL = location.hostname.endsWith('github.io') ? 'data.json' : PAGES_URL + 'data.json';
+// Veri: GitHub deposundaki web/data.json (Excel yüklenince otomatik güncellenir)
+const DATA_URL = 'https://raw.githubusercontent.com/BlackTurkonline/raf-bulucu/main/web/data.json';
 const $ = s => document.querySelector(s);
 const norm = s => String(s ?? '').trim().replace(/^="(.*)"$/,'$1').trim(); // Akınsoft ="0012" biçimi
 const key = s => norm(s).toLocaleLowerCase('tr').replace(/\s+/g,'');
