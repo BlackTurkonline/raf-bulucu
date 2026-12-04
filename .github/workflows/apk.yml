@@ -26,17 +26,18 @@ jobs:
 
       - name: Capacitor kur
         run: |
-          npm install --no-audit --no-fund @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor-community/text-to-speech@6 @capacitor/share@7 @pantrist/capacitor-plugin-ml-kit-text-recognition@7.0.0
+          npm install --no-audit --no-fund @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor-community/text-to-speech@6 @capacitor/share@7 @pantrist/capacitor-plugin-ml-kit-text-recognition@7.0.0 @capacitor-community/speech-recognition@7.0.1
           npx cap add android
 
       - name: Uygulama simgesi (assets/ klasöründeki logo)
         run: npx --yes @capacitor/assets@3 generate --android --iconBackgroundColor '#222220' --splashBackgroundColor '#222220'
 
-      - name: Kamera izni
+      - name: Kamera ve mikrofon izni
         run: |
           M=android/app/src/main/AndroidManifest.xml
-          sed -i 's#<uses-permission android:name="android.permission.INTERNET" />#<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-feature android:name="android.hardware.camera" android:required="false" />#' $M
+          sed -i 's#<uses-permission android:name="android.permission.INTERNET" />#<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-feature android:name="android.hardware.camera" android:required="false" />\n    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-feature android:name="android.hardware.microphone" android:required="false" />#' $M
           grep -q CAMERA $M
+          grep -q RECORD_AUDIO $M
           # ML Kit yazı tanıma modelini kurulumda indir
           sed -i 's#</application>#    <meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="ocr" />\n    </application>#' $M
           grep -q mlkit.vision $M

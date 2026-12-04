@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<script>window.APP_VERSION = 10; /* web/version.json ve index.html ile aynı tutun */</script>
+<script>window.APP_VERSION = 11; /* web/version.json ve index.html ile aynı tutun */</script>
 <title>Barkod Okuyucu</title>
 <link rel="icon" href="icon-192.png">
 <style>
@@ -53,6 +53,7 @@
     <button id="camBtn">📷 Kamera ile tara</button>
     <button id="setBtn" class="sec">⚙️ Veri / Ayarlar</button>
     <button id="spkBtn" class="sec" style="flex:0 0 64px" title="Sesli okuma">🔊</button>
+    <button id="lisBtn" class="sec" style="flex:0 0 64px;display:none" title="Sesli komut: parça numarasını söyleyin">🎧</button>
   </div>
   <div style="position:relative">
     <video id="vid" playsinline muted></video>
@@ -501,19 +502,145 @@ async function loadVoices(){
   const cur=voiceSettings().voice;
   sel.innerHTML='<option value="">Varsayılan Türkçe ses</option>'+VOICES.map((v,n)=>`<option value="${v.i}" ${String(v.i)===cur?'selected':''}>Ses ${n+1} — ${esc(v.name)}</option>`).join('');
 }
+// Konuşurken mikrofon kapanır (uygulama kendi sesini duyup komut sanmasın), bitince yeniden açılır.
+let SPEAKING=false, speakId=0;
 function say(t){
-  if(!$('#speak').checked) return;
-  const {rate,voice}=voiceSettings();
+  if(!$('#speak').checked) return Promise.resolve();
+  const {rate,voice}=voiceSettings(), id=++speakId;
+  SPEAKING=true; srPause();
+  const done=()=>{ if(id===speakId){ SPEAKING=false; srNextAt=Date.now()+400; } };
+  setTimeout(done, 3000+t.length*150); // ses motoru "bitti" demezse de takılı kalmasın
   if(TTS){
     const o={text:t,lang:'tr-TR',rate,pitch:1.0,volume:1.0}; if(voice!==null && voice!=='') o.voice=+voice;
-    TTS.stop().catch(()=>{}).finally(()=>TTS.speak(o).catch(()=>{ delete o.voice; TTS.speak(o).catch(()=>{}); }));
-    return;
+    return TTS.stop().catch(()=>{}).then(()=>TTS.speak(o).catch(()=>{ delete o.voice; return TTS.speak(o).catch(()=>{}); })).finally(done);
   }
-  if(!window.speechSynthesis) return;
-  speechSynthesis.cancel(); const u=new SpeechSynthesisUtterance(t); u.lang='tr-TR'; u.rate=rate;
-  if(voice) { const v=speechSynthesis.getVoices()[+voice]; if(v) u.voice=v; }
-  speechSynthesis.speak(u);
+  if(!window.speechSynthesis){ done(); return Promise.resolve(); }
+  return new Promise(res=>{
+    speechSynthesis.cancel(); const u=new SpeechSynthesisUtterance(t); u.lang='tr-TR'; u.rate=rate;
+    if(voice) { const v=speechSynthesis.getVoices()[+voice]; if(v) u.voice=v; }
+    u.onend=u.onerror=()=>{ done(); res(); };
+    speechSynthesis.speak(u);
+  });
 }
+
+// ---------- Sesli komut (sürekli dinleme) ----------
+// "1931018", "on dokuz otuz bir sıfır on sekiz", "es em dört te em sıfır sıfır iki" -> kod
+const SAYI={sıfır:0,bir:1,iki:2,üç:3,dört:4,beş:5,altı:6,yedi:7,sekiz:8,dokuz:9,on:10,yirmi:20,otuz:30,kırk:40,elli:50,altmış:60,yetmiş:70,seksen:80,doksan:90};
+const HARF_SES={a:'A',be:'B',ce:'C',ci:'C',çe:'Ç',de:'D',e:'E',fe:'F',ef:'F',ge:'G',he:'H',ha:'H',ı:'I',i:'I',je:'J',ke:'K',ka:'K',le:'L',el:'L',me:'M',em:'M',ne:'N',en:'N',o:'O',ö:'Ö',pe:'P',re:'R',er:'R',se:'S',es:'S',şe:'Ş',te:'T',u:'U',ü:'Ü',ve:'V',ye:'Y',ze:'Z',iks:'X',ku:'Q',kü:'Q'};
+const DOLGU=new Set('parça parçası parçanın numara numarası numarasını no kod kodu barkod barkodu stok stoğu nerede nerde neresi ara bul bak yeri yerini konum konumu hangi rafta raf lütfen tamam söyle'.split(' '));
+function spokenCode(text){
+  const t=String(text||'').toLocaleLowerCase('tr').replace(/(\d)[.,](?=\d)/g,'$1').replace(/[.,;:!?'"()\-\/]/g,' ');
+  const out=[]; let extra=0, grp=0, tot=0, has=false, cift=false;
+  const flush=()=>{ if(has) out.push(String(tot+grp)); grp=0; tot=0; has=false; };
+  for(const w of t.split(/\s+/).filter(Boolean)){
+    if(w==='çift'){ cift=true; continue; }
+    if(cift && w==='ve'){ cift=false; out.push('W'); continue; } cift=false;
+    if(/^\d+$/.test(w)){ flush(); out.push(w); continue; }
+    if(/^[a-zçğıöşü]*\d[a-zçğıöşü\d]*$/.test(w)){ flush(); out.push(w.toLocaleUpperCase('tr')); continue; } // sm4tm002
+    if(w==='sıfır'){ flush(); out.push('0'); continue; }
+    if(SAYI.hasOwnProperty(w)){
+      const v=SAYI[w];
+      if(v<10){ if(has && grp%10) flush(); }
+      else if(has && grp%100>=10 || grp%10) flush();
+      grp+=v; has=true; continue;
+    }
+    if(w==='yüz'){ if(has && (grp>=100 || grp>=10)){ flush(); grp=100; } else grp=(grp||1)*100; has=true; continue; }
+    if(w==='bin'){ if(has && tot%1e6>=1000){ flush(); } tot+=(has&&grp?grp:1)*1000; grp=0; has=true; continue; }
+    if(w==='milyon'){ tot+=(has&&grp?grp:1)*1e6; grp=0; has=true; continue; }
+    flush();
+    if(HARF_SES.hasOwnProperty(w)){ out.push(HARF_SES[w]); continue; }
+    if(DOLGU.has(w)) continue;
+    if(/^[a-z]{2,3}$/.test(w)){ out.push(w.toUpperCase()); extra+=.5; continue; } // "sm", "tm" gibi
+    extra++;
+  }
+  flush();
+  return {code:out.join(''), extra};
+}
+
+function srAdapterWeb(){ // tarayıcıda deneme için (APK'da Android eklentisi kullanılır)
+  const C=window.SpeechRecognition||window.webkitSpeechRecognition; if(!C) return null;
+  let r=null, on=false; const L={partialResults:[],listeningState:[]}, emit=(n,d)=>L[n].forEach(f=>f(d));
+  return {
+    available:async()=>({available:true}),
+    checkPermissions:async()=>({speechRecognition:'granted'}), requestPermissions:async()=>({speechRecognition:'granted'}),
+    start:async o=>{ r=new C(); r.lang=o.language; r.interimResults=true; r.maxAlternatives=o.maxResults; r.continuous=false;
+      r.onresult=e=>{ const x=e.results[e.results.length-1]; emit('partialResults',{matches:[...x].map(a=>a.transcript)}); };
+      r.onspeechend=()=>emit('listeningState',{status:'stopped'});
+      r.onend=r.onerror=()=>{ on=false; };
+      on=true; r.start(); },
+    stop:async()=>{ on=false; try{ r&&r.abort(); }catch{} },
+    isListening:async()=>({listening:on}),
+    addListener:async(n,f)=>{ L[n].push(f); }
+  };
+}
+const SR = NATIVE ? plugin('SpeechRecognition') : srAdapterWeb();
+let srOn = NATIVE ? localStorage.getItem('listen')!=='0' : localStorage.getItem('listen')==='1';
+let srState='off', srReady=false, srMatches=null, srEndTimer=null, srStartedAt=0, srFails=0, srNextAt=0, srLast='', srLastAt=0;
+const srWant=()=>srOn && srReady && !SPEAKING && !document.hidden;
+function drawListen(){
+  const b=$('#lisBtn'); if(!NATIVE && !SR) return; b.style.display='';
+  b.style.opacity=srOn?'1':'.4';
+  b.style.background=srOn && srState==='listening' ? '#166534' : '';
+  b.title=srOn?'Dinliyor: parça numarasını söyleyin (kapatmak için dokunun)':'Sesli komut kapalı';
+}
+async function srInit(silent){
+  if(srReady) return true;
+  if(!SR){ if(!silent) $('#hint').textContent='Sesli komut için uygulamanın yeni APK’sını kurun.'; return false; }
+  try{ const a=await SR.available(); if(a && a.available===false){ $('#hint').textContent='Bu telefonda ses tanıma yok (Google uygulaması gerekli).'; return false; } }catch{}
+  try{
+    let p=await SR.checkPermissions();
+    if(p?.speechRecognition!=='granted') p=await SR.requestPermissions();
+    if(p?.speechRecognition!=='granted'){ $('#hint').textContent='Mikrofon izni verilmedi. 🎧 ile tekrar deneyin.'; return false; }
+  }catch(e){ $('#hint').textContent='Mikrofon izni alınamadı: '+(e.message||e); return false; }
+  await SR.addListener('partialResults', d=>{ if(SPEAKING || srState==='off') return; srMatches=d.matches||null; if(srState==='ending') srEnded(); });
+  await SR.addListener('listeningState', d=>{ if(d.status==='stopped' && srState==='listening'){ srState='ending'; srEndTimer=setTimeout(srEnded,1200); } });
+  srReady=true; return true;
+}
+async function srStart(){
+  if(!srWant() || srState!=='off') return;
+  srState='starting'; srMatches=null; srStartedAt=Date.now();
+  try{ await SR.start({language:'tr-TR', maxResults:5, partialResults:true, popup:false}); if(srState==='starting') srState='listening'; }
+  catch(e){ srState='off'; srFails++; srNextAt=Date.now()+Math.min(10000,srFails*1500); }
+  drawListen();
+}
+function srEnded(){ // bir dinleme turu bitti (konuşma sonu, sessizlik ya da hata)
+  clearTimeout(srEndTimer); srEndTimer=null;
+  const m=srMatches; srMatches=null; srState='off';
+  if(m && m.length) srFails=0; else if(Date.now()-srStartedAt<1500) srFails++; // hemen düşüyorsa (internet yok vb.) seyrek dene
+  srNextAt=Date.now()+(srFails>2?Math.min(10000,srFails*1500):250);
+  drawListen();
+  if(m && m.length && !SPEAKING) heard(m);
+}
+function srPause(){
+  if(srState==='off') return;
+  clearTimeout(srEndTimer); srEndTimer=null; srMatches=null; srState='off';
+  try{ SR.stop().catch(()=>{}); }catch{}
+  drawListen();
+}
+function heard(matches){
+  const alts=matches.map(spokenCode).filter(r=>r.code);
+  if(!alts.length) return;
+  let pick=alts.find(r=>r.code.length>=3 && r.extra<=1 && find(r.code));
+  if(!pick && alts[0].code.length>=5 && /\d/.test(alts[0].code) && alts[0].extra<=1) pick=alts[0]; // kod gibi ama kayıtsız
+  if(!pick){ $('#hint').textContent='🎧 Duyulan: “'+matches[0]+'”'; return; }
+  if(pick.code===srLast && Date.now()-srLastAt<4000) return; // aynı şeyi iki kez okumasın
+  srLast=pick.code; srLastAt=Date.now();
+  $('#hint').textContent='🎧 Duyulan: '+pick.code;
+  lookup(pick.code);
+}
+setInterval(async()=>{
+  if(!srReady) return;
+  if(srState==='listening'){ try{ const r=await SR.isListening(); if(r && r.listening===false && srState==='listening') srEnded(); }catch{} }
+  else if(srState==='off' && srWant() && Date.now()>=srNextAt) srStart();
+},700);
+$('#lisBtn').onclick=async()=>{
+  srOn=!srOn; localStorage.setItem('listen',srOn?'1':'0');
+  if(srOn){ if(await srInit()){ srFails=0; srNextAt=0; $('#hint').textContent='🎧 Dinliyor: parça numarasını söyleyin (ör. 1931018)'; } else srOn=false; }
+  else { srPause(); $('#hint').textContent='Sesli komut kapalı'; }
+  drawListen();
+};
+drawListen();
+if(srOn) srInit(true).then(ok=>{ if(!ok){ srOn=false; drawListen(); } });
 $('#code').addEventListener('keydown',e=>{ if(e.key==='Enter'){ lookup(e.target.value); e.target.value=''; } });
 
 // ---------- Kamera ----------
@@ -670,7 +797,7 @@ document.addEventListener('click',e=>{ if(!stream && !$('#dlg').open && e.target
 load(); drawHistory(); drawReports(); sync(true);
 localStorage.setItem('app_tries','0'); // buraya kadar geldiyse sürüm sağlam açıldı
 // Uygulama her öne geldiğinde yeni veri var mı bak
-document.addEventListener('visibilitychange',()=>{ if(!document.hidden) sync(true); });
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden) sync(true); else srPause(); });
 if('serviceWorker' in navigator && location.protocol!=='file:') navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
 </body>
