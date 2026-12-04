@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Barkod Okuyucu</title>
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Barkod Okuyucu">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#0f172a">
+<script>
+// Başlatıcı: telefonda indirilmiş daha yeni sürüm varsa onu, yoksa APK içindeki app.html'i açar.
+(function(){
+  var BUNDLED = 12; // app.html içindeki APP_VERSION ile aynı
+  try{
+    var h=localStorage.getItem('app_html'), v=+localStorage.getItem('app_ver')||0, t=+localStorage.getItem('app_tries')||0;
+    if(t>=2){ // indirilen sürüm 2 kez sorunsuz açılamadı: APK içindekine dön
+      localStorage.removeItem('app_html'); localStorage.removeItem('app_ver'); localStorage.removeItem('app_tries'); h=null;
+    }
+    if(h && v>BUNDLED){
+      localStorage.setItem('app_tries', t+1);
+      window.__LIVE = true;
+      document.write(h);
+      return;
+    }
+  }catch(e){}
+  location.replace('app.html');
+})();
+</script>
+</head>
+<body style="background:#0f172a"></body>
+</html>
