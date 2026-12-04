@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<script>window.APP_VERSION = 3; /* web/version.json ve index.html ile aynı tutun */</script>
+<title>Raf Bulucu</title>
+<link rel="icon" href="icon-192.png">
+<style>
+  :root{--bg:#0f172a;--card:#1e293b;--tx:#f1f5f9;--mut:#94a3b8;--ok:#22c55e;--bad:#ef4444;--acc:#38bdf8}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,Segoe UI,Arial,sans-serif;background:var(--bg);color:var(--tx)}
+  header{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;background:var(--card)}
+  header h1{font-size:18px;margin:0}
+  main{max-width:640px;margin:0 auto;padding:16px}
+  input,button,select{font-size:18px;padding:12px;border-radius:10px;border:1px solid #334155;background:#0b1222;color:var(--tx)}
+  input{width:100%}
+  button{background:var(--acc);color:#04121f;border:0;font-weight:600;cursor:pointer}
+  button.sec{background:#334155;color:var(--tx)}
+  .row{display:flex;gap:8px;margin-top:8px}
+  .row>*{flex:1}
+  .card{background:var(--card);border-radius:14px;padding:16px;margin-top:14px}
+  .big{font-size:44px;font-weight:800;line-height:1.1}
+  .lbl{color:var(--mut);font-size:13px;text-transform:uppercase;letter-spacing:.05em}
+  .warnBtn{width:100%;margin-top:14px;background:#f59e0b;color:#1a1200;font-size:18px}
+  .rep td{vertical-align:top}
+  .chips label{display:inline-flex;align-items:center;gap:6px;margin:6px 10px 0 0;font-size:16px}
+  .chips input{width:auto}
+  textarea{width:100%;font-size:16px;padding:10px;border-radius:10px;border:1px solid #334155;background:#0b1222;color:var(--tx)}
+  .ok{border-left:6px solid var(--ok)} .bad{border-left:6px solid var(--bad)}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:10px}
+  video{width:100%;border-radius:12px;margin-top:10px;display:none}
+  .mut{color:var(--mut);font-size:14px}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  td{padding:6px;border-bottom:1px solid #334155}
+  dialog{background:var(--card);color:var(--tx);border:0;border-radius:14px;max-width:560px;width:92%}
+  label{display:block;margin-top:10px}
+  #pop{display:none;position:fixed;inset:0;z-index:50;background:rgba(15,23,42,.97);flex-direction:column;justify-content:center;padding:16px;gap:12px}
+  #pop .big{font-size:48px}
+  .pno{font-size:30px;font-weight:800;letter-spacing:.02em}
+  .price{font-size:26px;font-weight:700;color:var(--acc)}
+  .fit{white-space:nowrap;overflow:hidden}
+  #pop .grid{grid-template-columns:1fr}
+  #pop button{font-size:22px;padding:18px}
+  #nextBtn{background:var(--ok)}
+</style>
+</head>
+<body>
+<header><h1 style="display:flex;align-items:center;gap:10px"><img src="logo.png" alt="Kaplan Traktör" style="width:40px;height:40px;border-radius:8px">Raf Bulucu</h1><span id="info" class="mut"></span></header>
+<main>
+  <input id="code" placeholder="Barkodu okutun veya yazın" autocomplete="off" inputmode="search" autofocus>
+  <div class="row">
+    <button id="camBtn">📷 Kamera ile tara</button>
+    <button id="setBtn" class="sec">⚙️ Veri / Ayarlar</button>
+    <button id="spkBtn" class="sec" style="flex:0 0 64px" title="Sesli okuma">🔊</button>
+  </div>
+  <video id="vid" playsinline muted></video>
+  <div id="hint" class="mut" style="text-align:center;min-height:20px"></div>
+  <div id="result"></div>
+  <div class="card">
+    <div class="lbl">Okutulanlar (<span id="histCount">0</span>)</div>
+    <div class="row"><button class="sec" onclick="exportHistory()">⬇️ Excel'e aktar</button><button class="sec" onclick="clearHistory()">🗑️ Temizle</button></div>
+    <table id="hist" style="margin-top:8px"></table>
+  </div>
+  <div class="card">
+    <div class="lbl">⚠️ Hatalı stok raporları (<span id="repCount">0</span>)</div>
+    <div class="row"><button onclick="sendReports()">📤 Raporları gönder</button><button class="sec" onclick="clearReports()">🗑️ Temizle</button></div>
+    <table id="repList" class="rep" style="margin-top:8px"></table>
+  </div>
+</main>
+
+<dialog id="repDlg">
+  <h3 style="margin-top:0">⚠️ Hatalı stok bildir</h3>
+  <div id="repInfo"></div>
+  <div class="lbl" style="margin-top:12px">Sorun</div>
+  <div class="chips">
+    <label><input type="radio" name="why" value="Stok adedi yanlış" checked> Adet yanlış</label>
+    <label><input type="radio" name="why" value="Konum yanlış"> Konum yanlış</label>
+    <label><input type="radio" name="why" value="Ürün rafta yok"> Rafta yok</label>
+    <label><input type="radio" name="why" value="Diğer"> Diğer</label>
+  </div>
+  <label>Rafta sayılan adet<input id="repCount2" type="number" inputmode="numeric" min="0" placeholder="Örn. 5"></label>
+  <label>Not (isteğe bağlı)<textarea id="repNote" rows="2" placeholder="Örn. ürün 3.RAF-2-A'da duruyor"></textarea></label>
+  <label>Adınız<input id="repWho" placeholder="Raporu kim yazdı"></label>
+  <div class="row"><button onclick="saveReport()">💾 Kaydet</button><button class="sec" onclick="$('#repDlg').close()">İptal</button></div>
+</dialog>
+
+<!-- Kamera ile okununca açılan tam ekran sonuç -->
+<div id="pop">
+  <div id="popBody"></div>
+  <button id="nextBtn" onclick="nextScan()">📷 Sonraki ürün</button>
+  <button class="sec" onclick="nextScan();$('#camBtn').click()">Kamerayı kapat</button>
+</div>
+
+<dialog id="dlg">
+  <h3>Veri</h3>
+  <p class="mut">Veri internetten (GitHub) otomatik gelir ve telefonda saklanır; internet yokken de çalışır.</p>
+  <details><summary class="mut">Sadece bu telefona Excel yükle</summary>
+  <input type="file" id="file" accept=".xlsx,.csv,.txt"></details>
+  <div id="map"></div>
+  <label><input type="checkbox" id="speak" style="width:auto"> Sonucu sesli söyle</label>
+  <div class="row">
+    <button id="syncBtn" class="sec">🔄 Güncelle</button>
+    <button id="closeBtn">Kapat</button>
+  </div>
+  <p class="mut" id="dlgMsg"></p>
+  <p class="mut" id="ver" style="font-size:12px"></p>
+</dialog>
+
+<script src="zxing.min.js"></script>
+<script>
+// Veri: GitHub deposundaki web/data.json (Excel yüklenince otomatik güncellenir)
+const RAW = 'https://raw.githubusercontent.com/BlackTurkonline/raf-bulucu/main/web/';
+const DATA_URL = RAW + 'data.json';
+const $ = s => document.querySelector(s);
+const norm = s => String(s ?? '').trim().replace(/^="(.*)"$/,'$1').trim(); // Akınsoft ="0012" biçimi
+const key = s => norm(s).toLocaleLowerCase('tr').replace(/\s+/g,'');
+let DB = {rows:[], cols:{}, date:null};
+let INDEX = new Map();
+let pendingRows = null;
+
+// ---------- Kalıcı depolama (offline) ----------
+function save(){ localStorage.setItem('rafdb', JSON.stringify(DB)); }
+function load(){ try{ const d = JSON.parse(localStorage.getItem('rafdb')); if(d) DB = d; }catch{} buildIndex(); }
+function buildIndex(){
+  INDEX = new Map();
+  const c = DB.cols;
+  for(const r of DB.rows){
+    const ks = new Set([key(r[c.barcode]), c.code ? key(r[c.code]) : '']);
+    for(const b of ks){ if(!b) continue;
+      if(!INDEX.has(b)) INDEX.set(b, []);
+      INDEX.get(b).push(r);
+    }
+  }
+  $('#info').textContent = DB.rows.length ? `${INDEX.size} barkod · ${DB.date||''}` : 'Veri yok';
+}
+
+// ---------- Dosya okuma: CSV ve XLSX (kütüphanesiz) ----------
+function parseCSV(text){
+  const first = text.split(/\r?\n/)[0];
+  const sep = [';','\t',','].sort((a,b)=>first.split(b).length-first.split(a).length)[0];
+  const rows=[]; let row=[], f='', q=false;
+  for(let i=0;i<text.length;i++){
+    const ch=text[i];
+    if(q){ if(ch=='"'){ if(text[i+1]=='"'){f+='"';i++;} else q=false; } else f+=ch; }
+    else if(ch=='"') q=true;
+    else if(ch==sep){ row.push(f); f=''; }
+    else if(ch=='\n'){ row.push(f.replace(/\r$/,'')); rows.push(row); row=[]; f=''; }
+    else f+=ch;
+  }
+  if(f||row.length){ row.push(f); rows.push(row); }
+  return rows;
+}
+async function unzip(buf){
+  const v = new DataView(buf), u8 = new Uint8Array(buf), files = {};
+  let eocd = buf.byteLength-22; while(eocd>0 && v.getUint32(eocd,true)!==0x06054b50) eocd--;
+  let p = v.getUint32(eocd+16,true); const n = v.getUint16(eocd+10,true);
+  for(let i=0;i<n;i++){
+    const method=v.getUint16(p+10,true), csize=v.getUint32(p+20,true);
+    const nl=v.getUint16(p+28,true), el=v.getUint16(p+30,true), cl=v.getUint16(p+32,true);
+    const off=v.getUint32(p+42,true);
+    const name=new TextDecoder().decode(u8.subarray(p+46,p+46+nl));
+    files[name]={method,csize,off}; p+=46+nl+el+cl;
+  }
+  return async name => {
+    const f=files[name]; if(!f) return null;
+    const lo=f.off+30+v.getUint16(f.off+26,true)+v.getUint16(f.off+28,true);
+    const data=u8.subarray(lo,lo+f.csize);
+    if(f.method===0) return new TextDecoder().decode(data);
+    const ds=new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+    return await new Response(ds).text();
+  };
+}
+async function parseXLSX(buf){
+  const get = await unzip(buf), xp = new DOMParser();
+  const ss=[]; const sst = await get('xl/sharedStrings.xml');
+  if(sst) for(const si of xp.parseFromString(sst,'text/xml').getElementsByTagName('si'))
+    ss.push([...si.getElementsByTagName('t')].map(t=>t.textContent).join(''));
+  let sheetPath='xl/worksheets/sheet1.xml';
+  const wb=await get('xl/workbook.xml'), rels=await get('xl/_rels/workbook.xml.rels');
+  if(wb&&rels){
+    const rid=xp.parseFromString(wb,'text/xml').getElementsByTagName('sheet')[0]?.getAttribute('r:id');
+    for(const r of xp.parseFromString(rels,'text/xml').getElementsByTagName('Relationship'))
+      if(r.getAttribute('Id')===rid){ const t=r.getAttribute('Target'); sheetPath=t.startsWith('/')?t.slice(1):'xl/'+t; }
+  }
+  const doc=xp.parseFromString(await get(sheetPath),'text/xml'), out=[];
+  const colIdx=ref=>{let n=0;for(const ch of ref.replace(/\d/g,''))n=n*26+ch.charCodeAt(0)-64;return n-1;};
+  for(const r of doc.getElementsByTagName('row')){
+    const arr=[];
+    for(const c of r.getElementsByTagName('c')){
+      const t=c.getAttribute('t'); let val=c.getElementsByTagName('v')[0]?.textContent ?? '';
+      if(t==='s') val=ss[+val]??''; else if(t==='inlineStr') val=c.getElementsByTagName('t')[0]?.textContent??'';
+      arr[colIdx(c.getAttribute('r'))]=val;
+    }
+    out.push([...arr].map(x=>x??''));
+  }
+  return out;
+}
+
+// ---------- Sütunları otomatik tanıma ----------
+const GUESS = {
+  barcode:['barkod','barcode','ean','barkodu'],
+  location:['raf','konum','lokasyon','yer','reyon','adres','location','göz'],
+  qty:['kalan','mevcut','bakiye','miktar','adet','qty'],
+  code:['stokkodu','ürünkodu','kod'],
+  price:['satışfiyat','satisfiyat','fiyatıkdvli','fiyatikdvli','fiyat'],
+  name:['stokadı','stokadi','ürünadı','urunadi','malzemeadı','ad','açıklama','aciklama','isim','name'],
+};
+function toObjects(grid){
+  // başlık satırı: "barkod" kelimesi geçen ilk satır, yoksa ilk dolu satır
+  let h = grid.findIndex(r=>r.some(c=>/barkod|barcode/i.test(c)));
+  if(h<0) h = grid.findIndex(r=>r.filter(Boolean).length>1);
+  const heads = grid[h].map((x,i)=>norm(x)||`Sütun ${i+1}`);
+  const rows = grid.slice(h+1).filter(r=>r.some(c=>norm(c))).map(r=>Object.fromEntries(heads.map((k,i)=>[k,norm(r[i])])));
+  return {heads, rows};
+}
+function guessCols(heads){
+  const res={}, used=new Set();
+  for(const [f,words] of Object.entries(GUESS)){
+    for(const w of words){ const h=heads.find(x=>!used.has(x)&&key(x).includes(w)); if(h){res[f]=h;used.add(h);break;} }
+  }
+  return res;
+}
+function showMapping(heads, cols){
+  const names={barcode:'Barkod sütunu',location:'Raf / Konum sütunu',qty:'Adet / Miktar sütunu',code:'Stok kodu sütunu (bununla da aranır)',price:'Satış fiyatı sütunu',name:'Ürün adı sütunu'};
+  $('#map').innerHTML = Object.entries(names).map(([f,l])=>
+    `<label>${l}<select data-f="${f}" style="width:100%"><option value="">—</option>${heads.map(h=>`<option ${cols[f]===h?'selected':''}>${h}</option>`).join('')}</select></label>`
+  ).join('') + `<div class="row"><button id="applyBtn">✅ Kaydet (${pendingRows.length} satır)</button></div>`;
+  $('#applyBtn').onclick = async ()=>{
+    const c={}; document.querySelectorAll('#map select').forEach(s=>c[s.dataset.f]=s.value);
+    if(!c.barcode) return alert('Barkod sütununu seçin');
+    // sadece gerekli sütunları sakla (telefon hafızası için)
+    const keep=Object.values(c).filter(Boolean);
+    const slim=pendingRows.map(r=>Object.fromEntries(keep.map(k=>[k,r[k]])));
+    DB={rows:slim, cols:c, date:new Date().toLocaleString('tr-TR')};
+    save(); buildIndex(); $('#map').innerHTML='';
+    $('#dlgMsg').textContent='Bu telefona kaydedildi. (Herkes için güncellemek: Excel dosyasını GitHub veri klasörüne yükleyin.)';
+  };
+}
+$('#file').onchange = async e=>{
+  const f=e.target.files[0]; if(!f) return;
+  try{
+    let grid;
+    if(/\.xlsx$/i.test(f.name)) grid=await parseXLSX(await f.arrayBuffer());
+    else { const b=await f.arrayBuffer(); let t=new TextDecoder('utf-8').decode(b); if(t.includes('�')) t=new TextDecoder('windows-1254').decode(b); grid=parseCSV(t); }
+    const {heads,rows}=toObjects(grid); pendingRows=rows;
+    showMapping(heads, guessCols(heads));
+  }catch(err){ alert('Dosya okunamadı: '+err.message+'\n(.xls ise Excel\'de .xlsx olarak kaydedin)'); }
+};
+// Uygulamanın yeni sürümü var mı? Varsa indir, sakla, yeniden başlat.
+async function updateApp(silent){
+  if(!window.Capacitor?.isNativePlatform?.()) return false; // tarayıcıda gerek yok
+  try{
+    const v=await (await fetch(RAW+'version.json?t='+Date.now(),{cache:'no-store'})).json();
+    if(!(v.v>window.APP_VERSION)) return false;
+    const html=await (await fetch(RAW+'app.html?t='+Date.now(),{cache:'no-store'})).text();
+    if(!html.includes('APP_VERSION') || html.length<5000) return false;
+    localStorage.setItem('app_html',html); localStorage.setItem('app_ver',v.v); localStorage.setItem('app_tries','0');
+    if(!silent) alert('Uygulama güncellendi (sürüm '+v.v+'). Yeniden başlatılıyor.');
+    location.href='index.html'; return true;
+  }catch{ return false; }
+}
+async function sync(silent){
+  if(await updateApp(silent)) return;
+  try{
+    const r=await fetch(DATA_URL+'?t='+Date.now(),{cache:'no-store'}); if(!r.ok) throw 0;
+    const d=await r.json();
+    if(d&&d.rows){
+      if(d.date!==DB.date){ DB=d; save(); buildIndex(); }
+      if(!silent) $('#dlgMsg').textContent='Güncel veri: '+d.date;
+    }
+  }catch{
+    // İlk açılışta internet yoksa APK içindeki veriyle başla
+    if(!DB.rows.length){ try{ const d=await (await fetch('data.json')).json(); if(d.rows){ DB=d; save(); buildIndex(); } }catch{} }
+    if(!silent) $('#dlgMsg').textContent='İnternete ulaşılamadı (kayıtlı veri kullanılıyor).';
+  }
+  $('#ver').textContent='Uygulama sürümü '+window.APP_VERSION+(window.__LIVE?' (canlı)':'');
+}
+$('#syncBtn').onclick=()=>sync(false);
+
+// ---------- Arama ----------
+// Etiket barkodundan olası arama anahtarları:
+//  *5194902*  -> 5194902 (Code39 yıldızları)
+//  0011SM4TM002 -> SM4TM002 (etiketteki 4 haneli önek Excel'dekinden farklı olabiliyor)
+function candidates(code){
+  const c=code.replace(/^\*+|\*+$/g,'').trim(), out=[c];
+  if(/^\d+$/.test(c)) out.push(c.replace(/^0+/,''));
+  if(/^0[01]\d\d./.test(c)) out.push(c.slice(4)); // 0011…, 0101… önekleri
+  return out;
+}
+function find(code){
+  for(const k of candidates(code)){ const h=INDEX.get(key(k)); if(h) return h; }
+  return null;
+}
+function money(v){
+  const n=parseFloat(String(v??'').replace(',','.'));
+  return isNaN(n) ? (v||'-') : n.toLocaleString('tr-TR',{minimumFractionDigits:2,maximumFractionDigits:2})+' ₺';
+}
+// "2.RAF-1-C" ->["2.RAF", "1-C"],  "DEMİR RAF-7-B" -> ["DEMİR RAF", "7-B"]
+function splitLoc(s){
+  s=norm(s); if(!s) return ['-',''];
+  const i=s.indexOf('-'); return i>0 ? [s.slice(0,i), s.slice(i+1)] : [s,''];
+}
+
+// ---------- Okutma geçmişi (kalıcı) ----------
+let HIST=[]; try{ HIST=JSON.parse(localStorage.getItem('hist'))||[]; }catch{}
+const esc=s=>String(s??'').replace(/[&<>"]/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
+function addHistory(code, hits){
+  const c=DB.cols, r=hits?.[0];
+  HIST.unshift({t:new Date().toLocaleString('tr-TR'), code, name:r?.[c.name]||'', loc:r?.[c.location]||'', qty:r?(r[c.qty]||'0'):'', ok:!!r});
+  HIST=HIST.slice(0,500); localStorage.setItem('hist',JSON.stringify(HIST)); drawHistory();
+}
+function drawHistory(){
+  $('#histCount').textContent=HIST.length;
+  $('#hist').innerHTML=`<tr class="mut"><td>Saat</td><td>Barkod / Ürün</td><td>Raf</td><td>Adet</td></tr>`+
+    HIST.map(h=>`<tr${h.ok?'':' style="color:var(--bad)"'}><td class="mut">${esc(h.t.split(' ')[1]||h.t)}</td>
+      <td>${esc(h.code)}<div class="mut">${h.ok?esc(h.name):'Bulunamadı'}</div></td><td><b>${esc(h.loc)}</b></td><td><b>${esc(h.qty)}</b></td></tr>`).join('');
+}
+function exportHistory(){
+  if(NATIVE){ return shareText('OKUTULANLAR\n'+HIST.map(h=>`${h.t} | ${h.code} | ${h.ok?h.name:'BULUNAMADI'} | ${h.loc} | ${h.qty}`).join('\n'),'Okutulanlar'); }
+  const rows=[['Tarih','Barkod','Ürün','Raf','Adet'],...HIST.map(h=>[h.t,h.code,h.ok?h.name:'BULUNAMADI',h.loc,h.qty])];
+  const csv='﻿'+rows.map(r=>r.map(x=>`"${String(x).replace(/"/g,'""')}"`).join(';')).join('\r\n');
+  const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
+  a.download='okutulanlar-'+new Date().toISOString().slice(0,10)+'.csv'; a.click();
+}
+// ---------- Hatalı stok raporları ----------
+let LAST_HITS=[], REP_ROW=null;
+let REPORTS=[]; try{ REPORTS=JSON.parse(localStorage.getItem('reports'))||[]; }catch{}
+function openReport(i){
+  const c=DB.cols, r=LAST_HITS[i]; if(!r) return; REP_ROW=r;
+  $('#repInfo').innerHTML=`<div class="pno" style="font-size:24px">${esc(r[c.code]||r[c.barcode])}</div>
+    <div>${esc(r[c.name]||'')}</div><div class="mut">Konum: <b>${esc(r[c.location]||'-')}</b> · Sistemde: <b>${esc(r[c.qty]||'0')}</b> adet</div>`;
+  $('#repCount2').value=''; $('#repNote').value=''; $('#repWho').value=localStorage.getItem('who')||'';
+  document.querySelector('input[name=why][value="Stok adedi yanlış"]').checked=true;
+  $('#repDlg').showModal();
+}
+function saveReport(){
+  const c=DB.cols, r=REP_ROW; if(!r) return;
+  const who=$('#repWho').value.trim(); localStorage.setItem('who',who);
+  REPORTS.unshift({t:new Date().toLocaleString('tr-TR'), pno:r[c.code]||r[c.barcode], name:r[c.name]||'', loc:r[c.location]||'',
+    sys:r[c.qty]||'0', counted:$('#repCount2').value.trim(), why:document.querySelector('input[name=why]:checked').value,
+    note:$('#repNote').value.trim(), who});
+  localStorage.setItem('reports',JSON.stringify(REPORTS)); drawReports(); $('#repDlg').close();
+  beep(660); say('Rapor kaydedildi');
+}
+function drawReports(){
+  $('#repCount').textContent=REPORTS.length;
+  $('#repList').innerHTML=REPORTS.map((x,i)=>`<tr><td><b>${esc(x.pno)}</b><div class="mut">${esc(x.name)}</div>
+    <div>${esc(x.why)} · ${esc(x.loc)} · Sistem ${esc(x.sys)}${x.counted!==''?' / Sayılan <b>'+esc(x.counted)+'</b>':''}</div>
+    ${x.note?`<div class="mut">${esc(x.note)}</div>`:''}<div class="mut">${esc(x.t)}${x.who?' · '+esc(x.who):''}</div></td>
+    <td style="width:40px"><button class="sec" style="padding:6px 10px" onclick="delReport(${i})">✕</button></td></tr>`).join('');
+}
+function delReport(i){ REPORTS.splice(i,1); localStorage.setItem('reports',JSON.stringify(REPORTS)); drawReports(); }
+function reportText(){
+  return 'HATALI STOK RAPORU ('+new Date().toLocaleDateString('tr-TR')+')\n\n'+REPORTS.map((x,i)=>
+    `${i+1}) Parça No: ${x.pno}\n   ${x.name}\n   Sorun: ${x.why}\n   Konum: ${x.loc}\n   Sistemde: ${x.sys}`+
+    (x.counted!==''?` | Sayılan: ${x.counted}`:'')+(x.note?`\n   Not: ${x.note}`:'')+`\n   ${x.t}${x.who?' - '+x.who:''}`).join('\n\n');
+}
+function sendReports(){
+  if(!REPORTS.length) return alert('Gönderilecek rapor yok.');
+  shareText(reportText(),'Hatalı stok raporu');
+}
+function clearReports(){ if(confirm('Gönderdiğiniz raporlar silinsin mi?')){ REPORTS=[]; localStorage.removeItem('reports'); drawReports(); } }
+
+// Paylaş: APK'da Android paylaşım menüsü (WhatsApp, e-posta...), tarayıcıda Web Share, yoksa WhatsApp linki
+const NATIVE = !!window.Capacitor?.isNativePlatform?.();
+const SHARE = NATIVE ? window.Capacitor.registerPlugin('Share') : null;
+async function shareText(text,title){
+  try{
+    if(SHARE){ await SHARE.share({title,text,dialogTitle:title}); return; }
+    if(navigator.share){ await navigator.share({title,text}); return; }
+  }catch(e){ if(String(e).match(/cancel|abort/i)) return; }
+  location.href='https://wa.me/?text='+encodeURIComponent(text);
+}
+
+function clearHistory(){ if(confirm('Okutma listesi silinsin mi?')){ HIST=[]; localStorage.removeItem('hist'); drawHistory(); } }
+
+function lookup(raw){
+  const code=norm(raw).replace(/^\*+|\*+$/g,''); if(!code) return;
+  const c=DB.cols; let hits=find(code);
+  const el=$('#result');
+  if(!hits){
+    el.innerHTML=`<div class="card bad"><div class="lbl">Bulunamadı</div><div class="big">${code}</div>
+      ${/^\d{13}$/.test(code)?'<p class="mut">Bu seri/parti barkodu olabilir. Etiketteki <b>parça kodu</b> barkodunu okutun.</p>':''}</div>`;
+    beep(220); say('Bulunamadı');
+  } else {
+    el.innerHTML=hits.map((r,i)=>`<div class="card ok">
+      <div class="lbl">Parça No</div><div class="pno">${esc(r[c.code]||code)}</div>
+      <div style="font-size:18px;margin-top:2px">${esc(r[c.name]||'')}</div>
+      <div class="lbl" style="margin-top:12px">Raf / Konum</div>
+      <div class="big fit">${esc(norm(r[c.location])||'-')}</div>
+      <div class="lbl" style="margin-top:12px">Adet</div><div class="big">${esc(r[c.qty]||'0')}</div>
+      ${c.price?`<div class="lbl" style="margin-top:12px">Satış Fiyatı</div><div class="price">${money(r[c.price])}</div>`:''}
+      <button class="warnBtn" onclick="openReport(${i})">⚠️ Hatalı stok bildir</button></div>`).join('');
+    LAST_HITS=hits;
+    beep(880); say(hits.map(r=>`${spokenLoc(r[c.location])}. ${r[c.qty]||0} adet`).join('. '));
+  }
+  addHistory(code, hits);
+  if(stream){ // kamera açıkken sonucu tam ekran göster, taramayı duraklat
+    $('#popBody').innerHTML=el.innerHTML; $('#pop').style.display='flex'; paused=true;
+  } else window.scrollTo({top:0,behavior:'smooth'});
+  fitText();
+}
+// Raf yazısı tek satıra sığana kadar küçült ("DEMİR RAF-7-B" gibi uzunlar için)
+function fitText(){
+  document.querySelectorAll('.fit').forEach(e=>{
+    e.style.fontSize=''; let s=parseFloat(getComputedStyle(e).fontSize);
+    while(e.scrollWidth>e.clientWidth && s>18){ s-=2; e.style.fontSize=s+'px'; }
+  });
+}
+function nextScan(){ $('#pop').style.display='none'; paused=false; }
+function beep(f){ try{const a=new AudioContext(),o=a.createOscillator();o.frequency.value=f;o.connect(a.destination);o.start();o.stop(a.currentTime+.12);}catch{} }
+// "2.RAF-1-C" -> "2. raf, 1, C"  (okunaklı olsun diye)
+function spokenLoc(s){
+  s=norm(s); if(!s) return 'Konum yok';
+  return s.replace(/\./g,'. ').replace(/-/g,', ').replace(/\s+/g,' ').toLocaleLowerCase('tr')
+          .replace(/(^|[ ,])([a-zçğıöşü])(?=$|[ ,])/g,(m,a,b)=>a+b.toLocaleUpperCase('tr'));
+}
+// APK içinde: Android'in kendi ses motoru (eklenti). Tarayıcıda: speechSynthesis.
+const TTS = window.Capacitor?.isNativePlatform?.() ? window.Capacitor.registerPlugin('TextToSpeech') : null;
+function say(t){
+  if(!$('#speak').checked) return;
+  if(TTS){ TTS.stop().catch(()=>{}).finally(()=>TTS.speak({text:t,lang:'tr-TR',rate:1.0}).catch(()=>{})); return; }
+  if(!window.speechSynthesis) return;
+  speechSynthesis.cancel(); const u=new SpeechSynthesisUtterance(t); u.lang='tr-TR'; speechSynthesis.speak(u);
+}
+$('#code').addEventListener('keydown',e=>{ if(e.key==='Enter'){ lookup(e.target.value); e.target.value=''; } });
+
+// ---------- Kamera ----------
+// Android Chrome: tarayıcının kendi BarcodeDetector'u. Diğerleri (iPhone, Samsung Internet, Firefox): ZXing.
+async function makeDecoder(){
+  if('BarcodeDetector' in window){
+    try{
+      const fm=await BarcodeDetector.getSupportedFormats();
+      if(!fm.includes('code_128')) throw 0;
+      const det=new BarcodeDetector();
+      return async v=>(await det.detect(v)).map(x=>x.rawValue);
+    }catch{}
+  }
+  const Z=window.ZXing;
+  const hints=new Map();
+  hints.set(Z.DecodeHintType.POSSIBLE_FORMATS,[Z.BarcodeFormat.CODE_128,Z.BarcodeFormat.CODE_39,Z.BarcodeFormat.EAN_13,Z.BarcodeFormat.EAN_8,Z.BarcodeFormat.ITF,Z.BarcodeFormat.UPC_A,Z.BarcodeFormat.QR_CODE]);
+  hints.set(Z.DecodeHintType.TRY_HARDER,true);
+  const reader=new Z.MultiFormatReader(); reader.setHints(hints);
+  const cv=document.createElement('canvas'), ctx=cv.getContext('2d',{willReadFrequently:true});
+  let part=0;
+  return async v=>{
+    const W=v.videoWidth,H=v.videoHeight; if(!W) return [];
+    // Sırayla: tüm kare, üst yarı, alt yarı (etiketteki iki barkodu ayrı ayrı yakalamak için)
+    const regions=[[0,0,W,H]];
+    for(let s=0;s<=0.7001;s+=0.1) regions.push([0,H*s,W,H*0.3]); // yatay şeritler: etiketteki her barkod ayrı ayrı
+    const out=[];
+    for(let i=0;i<3;i++){
+      const [x,y,w,h]=regions[(part++)%regions.length];
+      cv.width=w; cv.height=h; ctx.drawImage(v,x,y,w,h,0,0,w,h);
+      try{
+        const bmp=new Z.BinaryBitmap(new Z.HybridBinarizer(new Z.HTMLCanvasElementLuminanceSource(cv)));
+        const r=reader.decodeWithState(bmp); if(r) out.push(r.getText());
+      }catch{} finally{ reader.reset(); }
+    }
+    return [...new Set(out)];
+  };
+}
+let stream=null, paused=false;
+$('#camBtn').onclick=async()=>{
+  const v=$('#vid');
+  if(stream){ stream.getTracks().forEach(t=>t.stop()); stream=null; v.style.display='none'; return; }
+  if(!window.isSecureContext || !navigator.mediaDevices) return alert('Kamera bu ortamda açılamıyor. El okuyucusu ile kutuya okutabilirsiniz.');
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1280},height:{ideal:720}}});
+  }catch(e){ return alert('Kamera açılamadı: '+e.message+'\nTarayıcı ayarlarından kamera iznini verin.'); }
+  v.srcObject=stream; v.style.display='block'; await v.play();
+  const decode = await makeDecoder();
+  paused=false; v.scrollIntoView({behavior:'smooth'});
+  (async function loop(){
+    if(!stream) return;
+    if(!paused) try{
+      const vals=await decode(v);
+      if(vals.length){
+        // Etikette birden çok barkod varsa, veride karşılığı olanı seç
+        const val=vals.find(x=>find(norm(x)));
+        if(val){ $('#hint').textContent=''; lookup(val); }
+        else $('#hint').textContent='Okunan: '+vals.join(', ')+' — kayıtlı değil. Parça kodu barkodunu okutun.';
+      }
+    }catch{}
+    setTimeout(loop, 120);
+  })();
+};
+
+$('#setBtn').onclick=()=>$('#dlg').showModal();
+$('#closeBtn').onclick=()=>{ $('#dlg').close(); $('#code').focus(); };
+// Sesli okuma varsayılan olarak açık
+$('#speak').checked = localStorage.getItem('speak')!=='0';
+function drawSpk(){ $('#spkBtn').textContent=$('#speak').checked?'🔊':'🔇'; }
+$('#speak').onchange=e=>{ localStorage.setItem('speak',e.target.checked?'1':'0'); drawSpk(); };
+$('#spkBtn').onclick=()=>{ $('#speak').checked=!$('#speak').checked; $('#speak').onchange({target:$('#speak')}); if($('#speak').checked) say('Ses açık'); };
+drawSpk();
+document.addEventListener('click',e=>{ if(!stream && !$('#dlg').open && e.target.tagName!=='BUTTON') $('#code').focus(); });
+
+load(); drawHistory(); drawReports(); sync(true);
+localStorage.setItem('app_tries','0'); // buraya kadar geldiyse sürüm sağlam açıldı
+// Uygulama her öne geldiğinde yeni veri var mı bak
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden) sync(true); });
+if('serviceWorker' in navigator && location.protocol!=='file:') navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>
