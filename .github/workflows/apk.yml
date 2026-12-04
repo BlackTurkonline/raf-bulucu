@@ -76,7 +76,7 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: apk
-          name: Raf Bulucu APK
+          name: Barkod Okuyucu APK
           body: |
             Telefona kurmak için aşağıdaki **RafBulucu.apk** dosyasını indirip açın.
             (İlk kurulumda "Bilinmeyen kaynaklara izin ver" demeniz gerekir.)

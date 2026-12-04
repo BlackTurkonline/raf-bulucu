@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Raf Bulucu</title>
+<title>Barkod Okuyucu</title>
 <link rel="icon" href="icon-192.png">
 <script>
 // Başlatıcı: telefonda indirilmiş daha yeni sürüm varsa onu, yoksa APK içindeki app.html'i açar.
 (function(){
-  var BUNDLED = 4; // app.html içindeki APP_VERSION ile aynı
+  var BUNDLED = 5; // app.html içindeki APP_VERSION ile aynı
   try{
     var h=localStorage.getItem('app_html'), v=+localStorage.getItem('app_ver')||0, t=+localStorage.getItem('app_tries')||0;
     if(t>=2){ // indirilen sürüm 2 kez sorunsuz açılamadı: APK içindekine dön

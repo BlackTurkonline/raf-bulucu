@@ -1,4 +1,4 @@
-# 📦 Raf Bulucu
+# 📦 Barkod Okuyucu
 
 Barkodu okutunca ürünün **rafını, adedini ve satış fiyatını** gösteren uygulama.
 Veri Akınsoft'tan alınan Excel dosyasından gelir.

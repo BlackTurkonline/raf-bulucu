@@ -1,6 +1,6 @@
 {
   "appId": "com.blackturk.rafbulucu",
-  "appName": "Raf Bulucu",
+  "appName": "Barkod Okuyucu",
   "webDir": "web",
   "android": { "allowMixedContent": false }
 }
