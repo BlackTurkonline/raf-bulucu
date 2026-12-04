@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<script>window.APP_VERSION = 5; /* web/version.json ve index.html ile aynı tutun */</script>
+<script>window.APP_VERSION = 6; /* web/version.json ve index.html ile aynı tutun */</script>
 <title>Barkod Okuyucu</title>
 <link rel="icon" href="icon-192.png">
 <style>
@@ -54,7 +54,15 @@
     <button id="setBtn" class="sec">⚙️ Veri / Ayarlar</button>
     <button id="spkBtn" class="sec" style="flex:0 0 64px" title="Sesli okuma">🔊</button>
   </div>
-  <video id="vid" playsinline muted></video>
+  <div style="position:relative">
+    <video id="vid" playsinline muted></video>
+    <div id="aim" style="display:none;position:absolute;left:8%;right:8%;top:calc(10px + 30%);height:40%;border:3px solid rgba(56,189,248,.9);border-radius:12px;box-shadow:0 0 0 9999px rgba(0,0,0,.25);pointer-events:none"></div>
+  </div>
+  <div id="camBar" class="row" style="display:none">
+    <button id="ocrBtn" class="sec">🔤 Parça No oku</button>
+    <button id="zoomBtn" class="sec" style="flex:0 0 90px">🔍 1x</button>
+    <button id="torchBtn" class="sec" style="flex:0 0 110px">🔦 Flaş</button>
+  </div>
   <div id="hint" class="mut" style="text-align:center;min-height:20px"></div>
   <div id="result"></div>
   <div class="card">
@@ -454,13 +462,15 @@ async function makeDecoder(){
   let part=0;
   return async v=>{
     const W=v.videoWidth,H=v.videoHeight; if(!W) return [];
-    // Sırayla: tüm kare, üst yarı, alt yarı (etiketteki iki barkodu ayrı ayrı yakalamak için)
-    const regions=[[0,0,W,H]];
-    for(let s=0;s<=0.7001;s+=0.1) regions.push([0,H*s,W,H*0.3]); // yatay şeritler: etiketteki her barkod ayrı ayrı
+    // 1) Ortadaki nişan kutusu tam çözünürlükte (küçük barkodlar için en etkili)
+    // 2) Yatay şeritler (etiketteki iki barkodu ayrı yakalamak için) ve tüm kare
+    const center=[W*0.08,H*0.3,W*0.84,H*0.4];
+    const others=[[0,0,W,H]];
+    for(let s=0;s<=0.7001;s+=0.1) others.push([0,H*s,W,H*0.3]);
+    const regs=[center, others[(part++)%others.length], others[(part++)%others.length]];
     const out=[];
-    for(let i=0;i<3;i++){
-      const [x,y,w,h]=regions[(part++)%regions.length];
-      cv.width=w; cv.height=h; ctx.drawImage(v,x,y,w,h,0,0,w,h);
+    for(const [x,y,w,h] of regs){
+      cv.width=w|0; cv.height=h|0; ctx.drawImage(v,x,y,w,h,0,0,cv.width,cv.height);
       try{
         const bmp=new Z.BinaryBitmap(new Z.HybridBinarizer(new Z.HTMLCanvasElementLuminanceSource(cv)));
         const r=reader.decodeWithState(bmp); if(r) out.push(r.getText());
@@ -469,17 +479,60 @@ async function makeDecoder(){
     return [...new Set(out)];
   };
 }
-let stream=null, paused=false;
+
+// ---------- Yazıdan parça no okuma (APK: Google ML Kit, internetsiz) ----------
+const OCR = NATIVE ? plugin('CapacitorPluginMlKitTextRecognition') : null;
+const ocrCv=document.createElement('canvas');
+// Okunan yazıdan veride karşılığı olan parça no'yu bul ("SM4TM002", "SM6015 - 2RS1", "*5194902*" ...)
+function matchText(text){
+  const tries=[];
+  for(const line of String(text||'').toUpperCase().split(/\n/)){
+    const w=line.split(/\s+/).map(x=>x.replace(/[^A-Z0-9\-*.\/]/g,'')).filter(Boolean);
+    for(let i=0;i<w.length;i++){
+      tries.push(w[i]);
+      if(i+1<w.length){ tries.push(w[i]+w[i+1], w[i]+'-'+w[i+1]); }
+      if(i+2<w.length && w[i+1]==='-') tries.push(w[i]+'-'+w[i+2]);
+    }
+  }
+  for(const t of tries){
+    if(t.length<4 || !/\d/.test(t)) continue;
+    for(const x of [t, t.replace(/O/g,'0'), t.replace(/\.$/,'')]) if(find(x)) return x;
+  }
+  return null;
+}
+async function ocrFrame(v){
+  if(!OCR || !v.videoWidth) return null;
+  const W=v.videoWidth,H=v.videoHeight, x=W*0.05,y=H*0.2,w=W*0.9,h=H*0.6, k=Math.min(1,1600/w);
+  ocrCv.width=w*k|0; ocrCv.height=h*k|0; ocrCv.getContext('2d').drawImage(v,x,y,w,h,0,0,ocrCv.width,ocrCv.height);
+  const b64=ocrCv.toDataURL('image/jpeg',0.9).split(',')[1];
+  const r=await OCR.detectText({base64Image:b64, rotation:0});
+  return r?.text||'';
+}
+
+// ---------- Kamera ----------
+let stream=null, paused=false, zoomLv=0;
+function track(){ return stream?.getVideoTracks?.()[0]; }
+async function camOpt(c){ try{ await track()?.applyConstraints({advanced:[c]}); return true; }catch{ return false; } }
 $('#camBtn').onclick=async()=>{
   const v=$('#vid');
-  if(stream){ stream.getTracks().forEach(t=>t.stop()); stream=null; v.style.display='none'; return; }
+  if(stream){ stream.getTracks().forEach(t=>t.stop()); stream=null; v.style.display='none'; $('#camBar').style.display='none'; $('#aim').style.display='none'; return; }
   if(!window.isSecureContext || !navigator.mediaDevices) return alert('Kamera bu ortamda açılamıyor. El okuyucusu ile kutuya okutabilirsiniz.');
   try{
-    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1280},height:{ideal:720}}});
+    // Yüksek çözünürlük: küçük ve sık çizgili barkodlar için
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1920},height:{ideal:1080}}});
   }catch(e){ return alert('Kamera açılamadı: '+e.message+'\nTarayıcı ayarlarından kamera iznini verin.'); }
   v.srcObject=stream; v.style.display='block'; await v.play();
+  // Sürekli otomatik odak
+  const caps=track()?.getCapabilities?.()||{};
+  if(caps.focusMode?.includes('continuous')) camOpt({focusMode:'continuous'});
+  $('#torchBtn').style.display=caps.torch?'':'none';
+  $('#zoomBtn').style.display=caps.zoom?'':'none';
+  $('#ocrBtn').style.display=OCR?'':'none';
+  $('#camBar').style.display='flex'; $('#aim').style.display='block';
+  zoomLv=0; $('#zoomBtn').textContent='🔍 1x';
   const decode = await makeDecoder();
   paused=false; v.scrollIntoView({behavior:'smooth'});
+  let lastHit=Date.now(), ocrBusy=false;
   (async function loop(){
     if(!stream) return;
     if(!paused) try{
@@ -487,12 +540,37 @@ $('#camBtn').onclick=async()=>{
       if(vals.length){
         // Etikette birden çok barkod varsa, veride karşılığı olanı seç
         const val=vals.find(x=>find(norm(x)));
-        if(val){ $('#hint').textContent=''; lookup(val); }
-        else $('#hint').textContent='Okunan: '+vals.join(', ')+' — kayıtlı değil. Parça kodu barkodunu okutun.';
+        if(val){ $('#hint').textContent=''; lastHit=Date.now(); lookup(val); }
+        else $('#hint').textContent='Okunan: '+vals.join(', ')+' — kayıtlı değil. Parça no yazısını kutuya getirin.';
+      }
+      // 2,5 sn barkod bulunamazsa yazıdan parça no okumayı dene (arka planda)
+      if(OCR && !paused && !ocrBusy && Date.now()-lastHit>2500){
+        ocrBusy=true;
+        ocrFrame(v).then(t=>{ const m=matchText(t); if(m && stream && !paused){ lastHit=Date.now(); $('#hint').textContent=''; lookup(m); } })
+          .catch(()=>{}).finally(()=>{ ocrBusy=false; });
       }
     }catch{}
-    setTimeout(loop, 120);
+    setTimeout(loop, 100);
   })();
+};
+$('#torchBtn').onclick=async()=>{
+  const on=$('#torchBtn').dataset.on!=='1';
+  if(await camOpt({torch:on})){ $('#torchBtn').dataset.on=on?'1':'0'; $('#torchBtn').textContent=on?'🔦 Flaş açık':'🔦 Flaş'; }
+};
+$('#zoomBtn').onclick=async()=>{
+  const z=track()?.getCapabilities?.().zoom; if(!z) return;
+  const steps=[z.min||1, Math.min(z.max,2), Math.min(z.max,3)];
+  zoomLv=(zoomLv+1)%steps.length;
+  if(await camOpt({zoom:steps[zoomLv]})) $('#zoomBtn').textContent='🔍 '+steps[zoomLv]+'x';
+};
+$('#ocrBtn').onclick=async()=>{
+  const b=$('#ocrBtn'); b.disabled=true; b.textContent='🔤 Okunuyor…';
+  try{
+    const t=await ocrFrame($('#vid')); const m=matchText(t);
+    if(m) lookup(m);
+    else $('#hint').textContent=t?('Yazı okundu ama parça no bulunamadı: '+t.replace(/\s+/g,' ').slice(0,80)):'Yazı okunamadı. Etikete biraz yaklaşın.';
+  }catch(e){ $('#hint').textContent='Yazı okuma hatası: '+(e.message||e); }
+  b.disabled=false; b.textContent='🔤 Parça No oku';
 };
 
 $('#setBtn').onclick=()=>$('#dlg').showModal();
