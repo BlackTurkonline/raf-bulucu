@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<script>window.APP_VERSION = 3; /* web/version.json ve index.html ile aynı tutun */</script>
+<script>window.APP_VERSION = 4; /* web/version.json ve index.html ile aynı tutun */</script>
 <title>Raf Bulucu</title>
 <link rel="icon" href="icon-192.png">
 <style>
@@ -107,6 +107,12 @@
   <p class="mut" id="ver" style="font-size:12px"></p>
 </dialog>
 
+<script>
+// Beklenmeyen hata olursa ekranın altında göster (sorunu bulmak için)
+addEventListener('error',e=>{ try{ let b=document.getElementById('errBar'); if(!b){ b=document.createElement('div'); b.id='errBar';
+  b.style.cssText='position:fixed;left:0;right:0;bottom:0;z-index:99;background:#7f1d1d;color:#fff;font-size:13px;padding:8px'; document.body.appendChild(b); }
+  b.textContent='Hata: '+e.message+' (satır '+e.lineno+')'; }catch(_){} });
+</script>
 <script src="zxing.min.js"></script>
 <script>
 // Veri: GitHub deposundaki web/data.json (Excel yüklenince otomatik güncellenir)
@@ -364,7 +370,9 @@ function clearReports(){ if(confirm('Gönderdiğiniz raporlar silinsin mi?')){ R
 
 // Paylaş: APK'da Android paylaşım menüsü (WhatsApp, e-posta...), tarayıcıda Web Share, yoksa WhatsApp linki
 const NATIVE = !!window.Capacitor?.isNativePlatform?.();
-const SHARE = NATIVE ? window.Capacitor.registerPlugin('Share') : null;
+// Eklenti al: APK'da Capacitor.Plugins üzerinden; bulunamazsa null (uygulama yine çalışır)
+function plugin(n){ try{ const C=window.Capacitor; return C?.Plugins?.[n] || (typeof C?.registerPlugin==='function' ? C.registerPlugin(n) : null); }catch(e){ return null; } }
+const SHARE = NATIVE ? plugin('Share') : null;
 async function shareText(text,title){
   try{
     if(SHARE){ await SHARE.share({title,text,dialogTitle:title}); return; }
@@ -417,7 +425,7 @@ function spokenLoc(s){
           .replace(/(^|[ ,])([a-zçğıöşü])(?=$|[ ,])/g,(m,a,b)=>a+b.toLocaleUpperCase('tr'));
 }
 // APK içinde: Android'in kendi ses motoru (eklenti). Tarayıcıda: speechSynthesis.
-const TTS = window.Capacitor?.isNativePlatform?.() ? window.Capacitor.registerPlugin('TextToSpeech') : null;
+const TTS = NATIVE ? plugin('TextToSpeech') : null;
 function say(t){
   if(!$('#speak').checked) return;
   if(TTS){ TTS.stop().catch(()=>{}).finally(()=>TTS.speak({text:t,lang:'tr-TR',rate:1.0}).catch(()=>{})); return; }
