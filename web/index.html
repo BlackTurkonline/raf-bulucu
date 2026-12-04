@@ -29,7 +29,10 @@
   dialog{background:var(--card);color:var(--tx);border:0;border-radius:14px;max-width:560px;width:92%}
   label{display:block;margin-top:10px}
   #pop{display:none;position:fixed;inset:0;z-index:50;background:rgba(15,23,42,.97);flex-direction:column;justify-content:center;padding:16px;gap:12px}
-  #pop .big{font-size:48px;word-break:break-word}
+  #pop .big{font-size:48px}
+  .pno{font-size:30px;font-weight:800;letter-spacing:.02em}
+  .price{font-size:26px;font-weight:700;color:var(--acc)}
+  .fit{white-space:nowrap;overflow:hidden}
   #pop .grid{grid-template-columns:1fr}
   #pop button{font-size:22px;padding:18px}
   #nextBtn{background:var(--ok)}
@@ -280,18 +283,27 @@ function lookup(raw){
       ${/^\d{13}$/.test(code)?'<p class="mut">Bu seri/parti barkodu olabilir. Etiketteki <b>parça kodu</b> barkodunu okutun.</p>':''}</div>`;
     beep(220); say('Bulunamadı');
   } else {
-    el.innerHTML=hits.map(r=>{ const [raf,goz]=splitLoc(r[c.location]); return `<div class="card ok">
-      <div class="lbl">${code}</div><div style="font-size:20px;margin-top:4px">${r[c.name]||''}</div>
+    el.innerHTML=hits.map(r=>`<div class="card ok">
+      <div class="lbl">Parça No</div><div class="pno">${esc(r[c.code]||code)}</div>
+      <div style="font-size:18px;margin-top:2px">${esc(r[c.name]||'')}</div>
       <div class="lbl" style="margin-top:12px">Raf / Konum</div>
-      <div class="big">${raf}</div>${goz?`<div class="big">${goz}</div>`:''}
-      <div class="lbl" style="margin-top:12px">Adet</div><div class="big">${r[c.qty]||'0'}</div>
-      ${c.price?`<div class="lbl" style="margin-top:12px">Satış Fiyatı</div><div class="big" style="color:var(--acc)">${money(r[c.price])}</div>`:''}</div>`; }).join('');
+      <div class="big fit">${esc(norm(r[c.location])||'-')}</div>
+      <div class="lbl" style="margin-top:12px">Adet</div><div class="big">${esc(r[c.qty]||'0')}</div>
+      ${c.price?`<div class="lbl" style="margin-top:12px">Satış Fiyatı</div><div class="price">${money(r[c.price])}</div>`:''}</div>`).join('');
     beep(880); say(hits.map(r=>`Raf ${r[c.location]||'yok'}, ${r[c.qty]||0} adet`).join('. '));
   }
   addHistory(code, hits);
   if(stream){ // kamera açıkken sonucu tam ekran göster, taramayı duraklat
     $('#popBody').innerHTML=el.innerHTML; $('#pop').style.display='flex'; paused=true;
   } else window.scrollTo({top:0,behavior:'smooth'});
+  fitText();
+}
+// Raf yazısı tek satıra sığana kadar küçült ("DEMİR RAF-7-B" gibi uzunlar için)
+function fitText(){
+  document.querySelectorAll('.fit').forEach(e=>{
+    e.style.fontSize=''; let s=parseFloat(getComputedStyle(e).fontSize);
+    while(e.scrollWidth>e.clientWidth && s>18){ s-=2; e.style.fontSize=s+'px'; }
+  });
 }
 function nextScan(){ $('#pop').style.display='none'; paused=false; }
 function beep(f){ try{const a=new AudioContext(),o=a.createOscillator();o.frequency.value=f;o.connect(a.destination);o.start();o.stop(a.currentTime+.12);}catch{} }
