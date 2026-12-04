@@ -42,13 +42,36 @@ jobs:
         env:
           KS: ${{ secrets.ANDROID_KEYSTORE_B64 }}
         run: |
-          if [ -n "$KS" ]; then mkdir -p ~/.android && echo "$KS" | base64 -d > ~/.android/debug.keystore; echo "Sabit anahtar kullaniliyor"; else echo "UYARI: ANDROID_KEYSTORE_B64 yok, rastgele anahtar"; fi
+          if [ -z "$KS" ]; then echo "::error::ANDROID_KEYSTORE_B64 secret bulunamadi"; exit 1; fi
+          echo "$KS" | tr -d ' \r\n' | base64 -d > android/app/raf.keystore
+          ls -la android/app/raf.keystore
+          cat >> android/app/build.gradle <<'EOF'
+
+          android {
+              signingConfigs {
+                  sabit {
+                      storeFile file('raf.keystore')
+                      storePassword 'android'
+                      keyAlias 'androiddebugkey'
+                      keyPassword 'android'
+                      storeType 'pkcs12'
+                  }
+              }
+              buildTypes {
+                  debug { signingConfig signingConfigs.sabit }
+              }
+          }
+          EOF
 
       - name: APK derle
         run: |
           npx cap sync android
           cd android && chmod +x gradlew && ./gradlew assembleDebug --no-daemon
           cp app/build/outputs/apk/debug/app-debug.apk ../RafBulucu.apk
+          # imzayı doğrula: sertifika sabit anahtarınki olmalı
+          $ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -1)/apksigner verify --print-certs ../RafBulucu.apk | tee /tmp/cert.txt
+          keytool -list -v -keystore app/raf.keystore -storepass android -storetype pkcs12 | grep -i "SHA256:" | head -1 | awk '{print $2}' | tr -d ':' | tr 'A-F' 'a-f' > /tmp/want.txt
+          grep -qi "$(cat /tmp/want.txt)" /tmp/cert.txt || { echo "::error::APK sabit anahtarla imzalanmadi"; exit 1; }
 
       - uses: softprops/action-gh-release@v2
         with:
