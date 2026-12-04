@@ -45,6 +45,7 @@
   <div class="row">
     <button id="camBtn">📷 Kamera ile tara</button>
     <button id="setBtn" class="sec">⚙️ Veri / Ayarlar</button>
+    <button id="spkBtn" class="sec" style="flex:0 0 64px" title="Sesli okuma">🔊</button>
   </div>
   <video id="vid" playsinline muted></video>
   <div id="hint" class="mut" style="text-align:center;min-height:20px"></div>
@@ -290,7 +291,7 @@ function lookup(raw){
       <div class="big fit">${esc(norm(r[c.location])||'-')}</div>
       <div class="lbl" style="margin-top:12px">Adet</div><div class="big">${esc(r[c.qty]||'0')}</div>
       ${c.price?`<div class="lbl" style="margin-top:12px">Satış Fiyatı</div><div class="price">${money(r[c.price])}</div>`:''}</div>`).join('');
-    beep(880); say(hits.map(r=>`Raf ${r[c.location]||'yok'}, ${r[c.qty]||0} adet`).join('. '));
+    beep(880); say(hits.map(r=>`${spokenLoc(r[c.location])}. ${r[c.qty]||0} adet`).join('. '));
   }
   addHistory(code, hits);
   if(stream){ // kamera açıkken sonucu tam ekran göster, taramayı duraklat
@@ -307,7 +308,20 @@ function fitText(){
 }
 function nextScan(){ $('#pop').style.display='none'; paused=false; }
 function beep(f){ try{const a=new AudioContext(),o=a.createOscillator();o.frequency.value=f;o.connect(a.destination);o.start();o.stop(a.currentTime+.12);}catch{} }
-function say(t){ if(!$('#speak').checked||!window.speechSynthesis) return; speechSynthesis.cancel(); const u=new SpeechSynthesisUtterance(t); u.lang='tr-TR'; speechSynthesis.speak(u); }
+// "2.RAF-1-C" -> "2. raf, 1, C"  (okunaklı olsun diye)
+function spokenLoc(s){
+  s=norm(s); if(!s) return 'Konum yok';
+  return s.replace(/\./g,'. ').replace(/-/g,', ').replace(/\s+/g,' ').toLocaleLowerCase('tr')
+          .replace(/(^|[ ,])([a-zçğıöşü])(?=$|[ ,])/g,(m,a,b)=>a+b.toLocaleUpperCase('tr'));
+}
+// APK içinde: Android'in kendi ses motoru (eklenti). Tarayıcıda: speechSynthesis.
+const TTS = window.Capacitor?.isNativePlatform?.() ? window.Capacitor.registerPlugin('TextToSpeech') : null;
+function say(t){
+  if(!$('#speak').checked) return;
+  if(TTS){ TTS.stop().catch(()=>{}).finally(()=>TTS.speak({text:t,lang:'tr-TR',rate:1.0}).catch(()=>{})); return; }
+  if(!window.speechSynthesis) return;
+  speechSynthesis.cancel(); const u=new SpeechSynthesisUtterance(t); u.lang='tr-TR'; speechSynthesis.speak(u);
+}
 $('#code').addEventListener('keydown',e=>{ if(e.key==='Enter'){ lookup(e.target.value); e.target.value=''; } });
 
 // ---------- Kamera ----------
@@ -373,8 +387,12 @@ $('#camBtn').onclick=async()=>{
 
 $('#setBtn').onclick=()=>$('#dlg').showModal();
 $('#closeBtn').onclick=()=>{ $('#dlg').close(); $('#code').focus(); };
-$('#speak').checked = localStorage.getItem('speak')==='1';
-$('#speak').onchange=e=>localStorage.setItem('speak',e.target.checked?'1':'0');
+// Sesli okuma varsayılan olarak açık
+$('#speak').checked = localStorage.getItem('speak')!=='0';
+function drawSpk(){ $('#spkBtn').textContent=$('#speak').checked?'🔊':'🔇'; }
+$('#speak').onchange=e=>{ localStorage.setItem('speak',e.target.checked?'1':'0'); drawSpk(); };
+$('#spkBtn').onclick=()=>{ $('#speak').checked=!$('#speak').checked; $('#speak').onchange({target:$('#speak')}); if($('#speak').checked) say('Ses açık'); };
+drawSpk();
 document.addEventListener('click',e=>{ if(!stream && !$('#dlg').open && e.target.tagName!=='BUTTON') $('#code').focus(); });
 
 load(); drawHistory(); sync(true);
