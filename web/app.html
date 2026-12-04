@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<script>window.APP_VERSION = 6; /* web/version.json ve index.html ile aynı tutun */</script>
+<script>window.APP_VERSION = 7; /* web/version.json ve index.html ile aynı tutun */</script>
 <title>Barkod Okuyucu</title>
 <link rel="icon" href="icon-192.png">
 <style>
@@ -85,6 +85,7 @@
     <label><input type="radio" name="why" value="Stok adedi yanlış" checked> Adet yanlış</label>
     <label><input type="radio" name="why" value="Konum yanlış"> Konum yanlış</label>
     <label><input type="radio" name="why" value="Ürün rafta yok"> Rafta yok</label>
+    <label><input type="radio" name="why" value="Akınsoft’ta kayıtlı değil"> Akınsoft’ta yok</label>
     <label><input type="radio" name="why" value="Diğer"> Diğer</label>
   </div>
   <label>Rafta sayılan adet<input id="repCount2" type="number" inputmode="numeric" min="0" placeholder="Örn. 5"></label>
@@ -345,7 +346,7 @@ function openReport(i){
   $('#repInfo').innerHTML=`<div class="pno" style="font-size:24px">${esc(r[c.code]||r[c.barcode])}</div>
     <div>${esc(r[c.name]||'')}</div><div class="mut">Konum: <b>${esc(r[c.location]||'-')}</b> · Sistemde: <b>${esc(r[c.qty]||'0')}</b> adet</div>`;
   $('#repCount2').value=''; $('#repNote').value=''; $('#repWho').value=localStorage.getItem('who')||'';
-  document.querySelector('input[name=why][value="Stok adedi yanlış"]').checked=true;
+  document.querySelector('input[name=why][value="'+(String(r[c.name]).includes('kayıtlı değil')?'Akınsoft’ta kayıtlı değil':'Stok adedi yanlış')+'"]').checked=true;
   $('#repDlg').showModal();
 }
 function saveReport(){
@@ -396,9 +397,13 @@ function lookup(raw){
   const c=DB.cols; let hits=find(code);
   const el=$('#result');
   if(!hits){
-    el.innerHTML=`<div class="card bad"><div class="lbl">Bulunamadı</div><div class="big">${code}</div>
-      ${/^\d{13}$/.test(code)?'<p class="mut">Bu seri/parti barkodu olabilir. Etiketteki <b>parça kodu</b> barkodunu okutun.</p>':''}</div>`;
-    beep(220); say('Bulunamadı');
+    const serial=/^\d{13}$/.test(code);
+    el.innerHTML=`<div class="card bad"><div class="lbl">Akınsoft’ta kayıtlı değil</div><div class="pno">${esc(code)}</div>
+      ${serial?'<p class="mut">Bu seri/parti barkodu olabilir. Etiketteki <b>parça no</b> barkodunu okutun.</p>'
+              :'<p class="mut">Barkod okundu ama bu parça <b>Akınsoft’ta kayıtlı değil</b>.</p>'}
+      ${serial?'':'<button class="warnBtn" onclick="openReport(0)">⚠️ Akınsoft’ta yok diye bildir</button>'}</div>`;
+    LAST_HITS=[{[c.code||c.barcode]:code,[c.barcode]:code,[c.name]:'(Akınsoft’ta kayıtlı değil)',[c.location]:'-',[c.qty]:'0'}];
+    beep(220); say(serial?'Seri numarası, parça numarasını okutun':'Akınsoftta kayıtlı değil');
   } else {
     el.innerHTML=hits.map((r,i)=>`<div class="card ok">
       <div class="lbl">Parça No</div><div class="pno">${esc(r[c.code]||code)}</div>
@@ -532,7 +537,7 @@ $('#camBtn').onclick=async()=>{
   zoomLv=0; $('#zoomBtn').textContent='🔍 1x';
   const decode = await makeDecoder();
   paused=false; v.scrollIntoView({behavior:'smooth'});
-  let lastHit=Date.now(), ocrBusy=false;
+  let lastHit=Date.now(), ocrBusy=false, missSeen='';
   (async function loop(){
     if(!stream) return;
     if(!paused) try{
@@ -540,8 +545,12 @@ $('#camBtn').onclick=async()=>{
       if(vals.length){
         // Etikette birden çok barkod varsa, veride karşılığı olanı seç
         const val=vals.find(x=>find(norm(x)));
-        if(val){ $('#hint').textContent=''; lastHit=Date.now(); lookup(val); }
-        else $('#hint').textContent='Okunan: '+vals.join(', ')+' — kayıtlı değil. Parça no yazısını kutuya getirin.';
+        // Parça no gibi görünen (13 haneli seri no olmayan) ama listede olmayan barkod:
+        // aynı değer 2 kez üst üste okunursa (yanlış okuma değilse) "listede yok" kartını göster
+        const part=vals.map(x=>norm(x).replace(/^\*+|\*+$/g,'')).find(x=>!/^\d{13}$/.test(x) && x.length>=4);
+        if(val){ $('#hint').textContent=''; lastHit=Date.now(); missSeen=''; lookup(val); }
+        else if(part && part===missSeen && Date.now()-lastHit>2500){ missSeen=''; lastHit=Date.now(); lookup(part); }
+        else { if(part) missSeen=part; $('#hint').textContent='Okunan: '+vals.join(', ')+' — Akınsoft’ta kayıtlı değil.'; }
       }
       // 2,5 sn barkod bulunamazsa yazıdan parça no okumayı dene (arka planda)
       if(OCR && !paused && !ocrBusy && Date.now()-lastHit>2500){
