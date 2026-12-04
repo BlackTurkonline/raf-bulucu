@@ -1,0 +1,58 @@
+# Android APK'yı üretir ve "Releases" sayfasına koyar.
+# Sadece uygulama kodu (web/ klasörü) değişince çalışır; veri güncellemesi için APK'yı yeniden kurmak gerekmez.
+name: APK olustur
+
+on:
+  push:
+    branches: [main]
+    paths: ["web/**", "capacitor.config.json", ".github/workflows/apk.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Capacitor kur
+        run: |
+          npm install --no-audit --no-fund @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          npx cap add android
+
+      - name: Kamera izni
+        run: |
+          M=android/app/src/main/AndroidManifest.xml
+          sed -i 's#<uses-permission android:name="android.permission.INTERNET" />#<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-feature android:name="android.hardware.camera" android:required="false" />#' $M
+          grep -q CAMERA $M
+
+      - name: Sabit imza anahtari (guncellemeler eskisinin ustune kurulsun diye)
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KS" ]; then mkdir -p ~/.android && echo "$KS" | base64 -d > ~/.android/debug.keystore; echo "Sabit anahtar kullaniliyor"; else echo "UYARI: ANDROID_KEYSTORE_B64 yok, rastgele anahtar"; fi
+
+      - name: APK derle
+        run: |
+          npx cap sync android
+          cd android && chmod +x gradlew && ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk ../RafBulucu.apk
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk
+          name: Raf Bulucu APK
+          body: |
+            Telefona kurmak için aşağıdaki **RafBulucu.apk** dosyasını indirip açın.
+            (İlk kurulumda "Bilinmeyen kaynaklara izin ver" demeniz gerekir.)
+          files: RafBulucu.apk
+          make_latest: true

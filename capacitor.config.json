@@ -1,0 +1,6 @@
+{
+  "appId": "com.blackturk.rafbulucu",
+  "appName": "Raf Bulucu",
+  "webDir": "web",
+  "android": { "allowMixedContent": false }
+}

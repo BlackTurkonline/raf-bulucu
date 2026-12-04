@@ -1,0 +1,7 @@
+web/data.json
+node_modules/
+android/
+package.json
+package-lock.json
+*.apk
+*.keystore
