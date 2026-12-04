@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<script>window.APP_VERSION = 9; /* web/version.json ve index.html ile aynı tutun */</script>
+<script>window.APP_VERSION = 10; /* web/version.json ve index.html ile aynı tutun */</script>
 <title>Barkod Okuyucu</title>
 <link rel="icon" href="icon-192.png">
 <style>
@@ -353,13 +353,13 @@ function addHistory(code, hits){
 }
 function drawHistory(){
   $('#histCount').textContent=HIST.length;
-  $('#hist').innerHTML=`<tr class="mut"><td>Saat</td><td>Barkod / Ürün</td><td>Raf</td><td>Adet</td></tr>`+
+  $('#hist').innerHTML=`<tr class="mut"><td>Saat</td><td>Barkod / Ürün</td><td>Raf</td><td>Stok</td></tr>`+
     HIST.map(h=>`<tr${h.ok?'':' style="color:var(--bad)"'}><td class="mut">${esc(h.t.split(' ')[1]||h.t)}</td>
       <td>${esc(h.code)}<div class="mut">${h.ok?esc(h.name):'Bulunamadı'}</div></td><td><b>${esc(h.loc)}</b></td><td><b>${esc(h.qty)}</b></td></tr>`).join('');
 }
 function exportHistory(){
   if(NATIVE){ return shareText('OKUTULANLAR\n'+HIST.map(h=>`${h.t} | ${h.code} | ${h.ok?h.name:'BULUNAMADI'} | ${h.loc} | ${h.qty}`).join('\n'),'Okutulanlar'); }
-  const rows=[['Tarih','Barkod','Ürün','Raf','Adet'],...HIST.map(h=>[h.t,h.code,h.ok?h.name:'BULUNAMADI',h.loc,h.qty])];
+  const rows=[['Tarih','Barkod','Ürün','Raf','Stok'],...HIST.map(h=>[h.t,h.code,h.ok?h.name:'BULUNAMADI',h.loc,h.qty])];
   const csv='﻿'+rows.map(r=>r.map(x=>`"${String(x).replace(/"/g,'""')}"`).join(';')).join('\r\n');
   const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
   a.download='okutulanlar-'+new Date().toISOString().slice(0,10)+'.csv'; a.click();
@@ -436,11 +436,11 @@ function lookup(raw){
       <div style="font-size:18px;margin-top:2px">${esc(r[c.name]||'')}</div>
       <div class="lbl" style="margin-top:12px">Raf / Konum</div>
       <div class="big fit">${esc(norm(r[c.location])||'-')}</div>
-      <div class="lbl" style="margin-top:12px">Adet</div><div class="big">${esc(r[c.qty]||'0')}</div>
+      <div class="lbl" style="margin-top:12px">Stok</div><div class="big">${esc(r[c.qty]||'0')}</div>
       ${c.price?`<div class="lbl" style="margin-top:12px">Satış Fiyatı</div><div class="price">${money(r[c.price])}</div>`:''}
       <button class="warnBtn" onclick="openReport(${i})">⚠️ Hatalı stok bildir</button></div>`).join('');
     LAST_HITS=hits;
-    beep(880); say(hits.map(r=>`${spokenLoc(r[c.location])}. Stok, ${r[c.qty]||0} adet.`).join(' '));
+    beep(880); say(hits.map(r=>`${spokenLoc(r[c.location])}. Stok, ${sayiYazi(parseFloat(String(r[c.qty]||0).replace(',','.'))||0)} adet.`).join(' '));
   }
   addHistory(code, hits);
   if(stream){ // kamera açıkken sonucu tam ekran göster, taramayı duraklat
@@ -463,12 +463,25 @@ function beep(f){ try{const a=new AudioContext(),o=a.createOscillator();o.freque
 //  "DEMİR RAF-7-B"  -> "Demir raf, 7, be"
 //  "KOLİ RAFI-1-D"  -> "Koli rafı, 1, de"
 const HARF={A:'a',B:'be',C:'ce',Ç:'çe',D:'de',E:'e',F:'fe',G:'ge',Ğ:'yumuşak ge',H:'he',I:'ı',İ:'i',J:'je',K:'ke',L:'le',M:'me',N:'ne',O:'o',Ö:'ö',P:'pe',R:'re',S:'se',Ş:'şe',T:'te',U:'u',Ü:'ü',V:'ve',Y:'ye',Z:'ze',W:'çift ve',X:'iks',Q:'ku'};
+// Sayıyı yazıyla: 100 -> "yüz", 13 -> "on üç", 1250 -> "bin iki yüz elli"
+// (Rakam gönderilirse ses motoru "100." gibi yerlerde "yüzüncü" diye sıra sayısı okuyabiliyor.)
+function sayiYazi(n){
+  n=Math.floor(Math.abs(+n)); if(!isFinite(n)) return String(n); if(n===0) return 'sıfır';
+  const B=['','bir','iki','üç','dört','beş','altı','yedi','sekiz','dokuz'], O=['','on','yirmi','otuz','kırk','elli','altmış','yetmiş','seksen','doksan'];
+  const uc=x=>{ const y=Math.floor(x/100), o=Math.floor(x%100/10), b=x%10;
+    return [y?(y===1?'yüz':B[y]+' yüz'):'', O[o], B[b]].filter(Boolean).join(' '); };
+  const parts=[]; const bl=[[1e9,'milyar'],[1e6,'milyon'],[1e3,'bin']];
+  for(const [v,ad] of bl){ const k=Math.floor(n/v); if(k){ parts.push(v===1e3&&k===1?'bin':uc(k)+' '+ad); n%=v; } }
+  if(n) parts.push(uc(n));
+  return parts.join(' ');
+}
+const rakamYazi=t=>String(t).replace(/\d+/g,m=>' '+sayiYazi(m)+' ').replace(/\s+/g,' ').trim();
 function spokenLoc(s){
   s=norm(s); if(!s) return 'Konum yok';
   const parts=s.split(/\s*-\s*/).filter(Boolean).map(p=>{
     p=p.replace(/^(\d+)\s*\.\s*(RAF\w*)$/i,'$2 $1');            // "2.RAF" -> "RAF 2"
     if(/^[A-ZÇĞİÖŞÜ]$/i.test(p)) return HARF[p.toLocaleUpperCase('tr')]||p; // tek harf
-    return p.toLocaleLowerCase('tr');
+    return rakamYazi(p.toLocaleLowerCase('tr'));
   });
   const t=parts.join(', ');
   return t.charAt(0).toLocaleUpperCase('tr')+t.slice(1);
@@ -649,7 +662,7 @@ drawSpk();
 $('#rateSel').value=voiceSettings().rate; $('#rateVal').textContent=voiceSettings().rate+'x';
 $('#rateSel').oninput=e=>{ localStorage.setItem('rate',e.target.value); $('#rateVal').textContent=e.target.value+'x'; };
 $('#voiceSel').onchange=e=>localStorage.setItem('voice',e.target.value);
-$('#voiceTest').onclick=()=>{ const was=$('#speak').checked; $('#speak').checked=true; say(spokenLoc('2.RAF-3-E')+'. Stok, 14 adet.'); $('#speak').checked=was; };
+$('#voiceTest').onclick=()=>{ const was=$('#speak').checked; $('#speak').checked=true; say(spokenLoc('PALET-100')+'. Stok, '+sayiYazi(14)+' adet.'); $('#speak').checked=was; };
 $('#setBtn').addEventListener('click',loadVoices);
 if(window.speechSynthesis) speechSynthesis.onvoiceschanged=loadVoices;
 document.addEventListener('click',e=>{ if(!stream && !$('#dlg').open && e.target.tagName!=='BUTTON') $('#code').focus(); });
