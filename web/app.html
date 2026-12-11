@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<script>window.APP_VERSION = 12; /* web/version.json ve index.html ile aynı tutun */</script>
+<script>window.APP_VERSION = 13; /* web/version.json ve index.html ile aynı tutun */</script>
 <title>Barkod Okuyucu</title>
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
@@ -41,6 +41,11 @@
   table{width:100%;border-collapse:collapse;font-size:14px}
   td{padding:6px;border-bottom:1px solid #334155}
   dialog{background:var(--card);color:var(--tx);border:0;border-radius:14px;max-width:560px;width:92%}
+  dialog{background:#27405f;border:3px solid var(--acc);box-shadow:0 12px 50px #000}
+  dialog::backdrop{background:rgba(0,0,0,.8)}
+  dialog .mut,dialog .lbl{color:#cbd5e1}
+  dialog button.sec{background:#e2e8f0;color:#0f172a}
+  dialog input,dialog select,dialog textarea{border-color:#7dd3fc}
   label{display:block;margin-top:10px}
   #pop{display:none;position:fixed;inset:0;z-index:50;background:rgba(15,23,42,.97);flex-direction:column;justify-content:center;padding:16px;gap:12px}
   #pop .big{font-size:48px}
@@ -106,6 +111,16 @@
   <label>Not (isteğe bağlı)<textarea id="repNote" rows="2" placeholder="Örn. ürün 3.RAF-2-A'da duruyor"></textarea></label>
   <label>Adınız<input id="repWho" placeholder="Raporu kim yazdı"></label>
   <div class="row"><button onclick="saveReport()">💾 Kaydet</button><button class="sec" onclick="$('#repDlg').close()">İptal</button></div>
+</dialog>
+
+<dialog id="prnDlg">
+  <h3 style="margin-top:0">🖨️ Etiket yazdır</h3>
+  <div id="prnNo" class="pno"></div>
+  <div id="prnAd" style="font-size:18px"></div>
+  <label>Adet<input id="prnAdet" type="number" inputmode="numeric" min="1" max="20" value="1"></label>
+  <label><input type="checkbox" id="prnLogo" style="width:auto" checked> New Holland logoları (orijinal parça)</label>
+  <p id="prnMsg" style="font-weight:600;min-height:24px"></p>
+  <div class="row"><button id="prnGo" style="background:#22c55e">🖨️ YAZDIR</button><button class="sec" onclick="$('#prnDlg').close()">Kapat</button></div>
 </dialog>
 
 <!-- Kamera ile okununca açılan tam ekran sonuç -->
@@ -428,6 +443,40 @@ async function shareText(text,title){
   location.href='https://wa.me/?text='+encodeURIComponent(text);
 }
 
+// ---------- Etiket yazdırma (işyerindeki bilgisayar Mustafa'daki yazıcıya basar; aynı Wi-Fi gerekir) ----------
+const PRINT_URL='http://192.168.1.8:8080';
+const HTTP = NATIVE ? plugin('CapacitorHttp') : null;
+let PRN=null;
+function openPrint(i){
+  const r=LAST_HITS[i], c=DB.cols; if(!r) return;
+  PRN={kod:norm(r[c.code]||r[c.barcode]), id:null, sig:''};
+  $('#prnNo').textContent=PRN.kod; $('#prnAd').textContent=norm(r[c.name]);
+  $('#prnAdet').value=1; $('#prnMsg').textContent=''; $('#prnGo').disabled=false;
+  $('#prnDlg').showModal();
+}
+$('#prnGo').onclick=async()=>{
+  const p=PRN, msg=t=>{ if(p===PRN) $('#prnMsg').textContent=t; };
+  const adet=+$('#prnAdet').value, logo=$('#prnLogo').checked;
+  if(!Number.isInteger(adet)||adet<1||adet>20) return msg('Adet 1 ile 20 arasında olmalı.');
+  const page=()=>window.open(PRINT_URL+'/etiket?kod='+encodeURIComponent(p.kod),'_blank');
+  if(!HTTP) return page(); // iPhone/tarayıcı: yazdırma sayfasını aç
+  // Yanıt gelmeyip tekrar basılırsa aynı kimlik gider: etiket iki kez çıkmaz
+  const sig=adet+'|'+logo; if(!p.id||p.sig!==sig){ p.id=Date.now()+'-'+Math.random(); p.sig=sig; }
+  $('#prnGo').disabled=true; msg('Gönderiliyor…');
+  try{
+    const r=await HTTP.post({url:PRINT_URL+'/yazdir', headers:{'Content-Type':'application/json','X-Etiket':'1'},
+      data:{kod:p.kod,adet,logo,id:p.id}, connectTimeout:5000, readTimeout:20000});
+    const d=typeof r.data==='string'?JSON.parse(r.data):r.data;
+    if(d?.tamam){ p.id=null; msg('✅ Yazıcıya gönderildi ('+adet+' adet)'); }
+    else msg('❌ '+(d?.hata||'Yazdırılamadı'));
+  }catch(e){
+    const m=String(e?.message||e);
+    if(/cleartext|not implemented/i.test(m)) page(); // eski APK: doğrudan bağlanamıyor
+    else msg('❌ Yazdırma bilgisayarına ulaşılamadı. Telefon işyerinin Wi-Fi’ında mı, bilgisayar açık mı?');
+  }
+  if(p===PRN) $('#prnGo').disabled=false;
+};
+
 function clearHistory(){ if(confirm('Okutma listesi silinsin mi?')){ HIST=[]; localStorage.removeItem('hist'); drawHistory(); } }
 
 function lookup(raw){
@@ -450,6 +499,7 @@ function lookup(raw){
       <div class="big fit">${esc(norm(r[c.location])||'-')}</div>
       <div class="lbl" style="margin-top:12px">Stok</div><div class="big">${esc(r[c.qty]||'0')}</div>
       ${c.price?`<div class="lbl" style="margin-top:12px">Satış Fiyatı</div><div class="price">${money(r[c.price])}</div>`:''}
+      <button style="width:100%;margin-top:14px;background:#22c55e" onclick="openPrint(${i})">🖨️ Etiket yazdır</button>
       <button class="warnBtn" onclick="openReport(${i})">⚠️ Hatalı stok bildir</button></div>`).join('');
     LAST_HITS=hits;
     beep(880); say(hits.map(r=>`${spokenLoc(r[c.location])}. Stok, ${sayiYazi(parseFloat(String(r[c.qty]||0).replace(',','.'))||0)} adet.`).join(' '));
